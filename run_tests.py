@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+PLATFORM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
 def main(blender, ui=False):
@@ -23,7 +24,7 @@ def main(blender, ui=False):
     step = lambda *command, **kw: subprocess.run([str(c) for c in command], cwd=ROOT, check=True, **kw)
     step(sys.executable, "-m", "pytest", "tests/core", "-q")
     zips = build(blender)
-    package = next(z for z in zips if ("windows" if os.name == "nt" else "linux") in z.name)
+    package = next(z for z in zips if PLATFORM in z.name)
     with tempfile.TemporaryDirectory(prefix="almagest_profile_", ignore_cleanup_errors=True) as profile:
         env = os.environ | {"BLENDER_USER_RESOURCES": profile}
         step(blender, "--factory-startup", "--command", "extension", "install-file", "-r", "user_default",

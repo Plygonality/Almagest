@@ -28,6 +28,9 @@ import json, os, sys, time
 import bpy
 
 def peak():
+    if sys.platform == "darwin":
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     if os.name != "nt":
         return int(next(l for l in open("/proc/self/status") if l.startswith("VmHWM")).split()[1]) * 1024
     import ctypes
@@ -71,7 +74,7 @@ def write_stars(path, n):
 
 
 def main(blender):
-    package = next((ROOT / "build").glob(f"almagest-*{'windows' if os.name == 'nt' else 'linux'}*.zip"), None)
+    package = next((ROOT / "build").glob(f"almagest-*{dict(win32='windows', darwin='macos').get(sys.platform, 'linux')}*.zip"), None)
     if not package:
         raise SystemExit("Build first: python tools/build.py PATH_TO_BLENDER")
     from astropy.io import fits

@@ -11,16 +11,19 @@ tags = ["Import-Export", "Geometry Nodes", "3D View"]
 blender_version_min = "5.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 copyright = ["2026 Emil van Dam", "2013 Colour Developers (CIE table, BSD-3-Clause)"]
-platforms = ["windows-x64", "linux-x64"]
+platforms = ["windows-x64", "linux-x64", "macos-arm64"]
 # Pinned with hashes in tools/fetch_wheels.py. NumPy and packaging come with Blender.
 wheels = [
   "./wheels/astropy-8.0.3-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
   "./wheels/astropy-8.0.3-cp311-abi3-win_amd64.whl",
+  "./wheels/astropy-8.0.3-cp311-abi3-macosx_11_0_arm64.whl",
   "./wheels/astropy_iers_data-0.2026.12.28.0.32.20-py3-none-any.whl",
   "./wheels/pyerfa-2.0.1.5-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
   "./wheels/pyerfa-2.0.1.5-cp39-abi3-win_amd64.whl",
+  "./wheels/pyerfa-2.0.1.5-cp39-abi3-macosx_11_0_arm64.whl",
   "./wheels/pyyaml-6.0.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
   "./wheels/pyyaml-6.0.5-cp313-cp313-win_amd64.whl",
+  "./wheels/pyyaml-6.0.5-cp313-cp313-macosx_11_0_arm64.whl",
 ]
 
 [permissions]

@@ -1,0 +1,32 @@
+# Runs every test in Blender on a Mac with Apple Silicon.
+name: macOS
+on:
+  push:
+    branches: [macos]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        blender: ["5.2.6", "5.3.1"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r tests/requirements.txt
+      - name: Install Blender
+        run: |
+          release=${VERSION%.*}
+          curl -sSfLO "https://download.blender.org/release/Blender$release/blender-$VERSION-macos-arm64.dmg"
+          curl -sSfL "https://download.blender.org/release/Blender$release/blender-$VERSION.sha256" | grep "macos-arm64.dmg" | shasum -a 256 -c -
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/blender" "blender-$VERSION-macos-arm64.dmg"
+          cp -R "$RUNNER_TEMP/blender/Blender.app" "$RUNNER_TEMP/Blender.app"
+        env:
+          VERSION: ${{ matrix.blender }}
+      - run: python run_tests.py "$RUNNER_TEMP/Blender.app/Contents/MacOS/Blender"
