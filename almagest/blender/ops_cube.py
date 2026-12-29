@@ -123,7 +123,9 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
         size = " x ".join(map(str, plan.shape))
         box.label(text=f"Volume: {size}" + (f", averaged {' x '.join(map(str, plan.blocks))}"
                                             if max(plan.blocks) > 1 else ", full resolution"))
-        box.label(text=f"Memory: about {plan.peak_bytes / 1e6:,.0f} MB. VDB file: up to {plan.result_bytes / 1e6:,.0f} MB")
+        # OpenVDB makes its own copy of the result while writing.
+        memory = (plan.peak_bytes + plan.result_bytes) / 1e6
+        box.label(text=f"Memory: about {memory:,.0f} MB. VDB file: up to {plan.result_bytes / 1e6:,.0f} MB")
         if axes.sky:
             box.label(text=f"{axes.sky['east_name']} increases towards {axes.sky['east_towards']}")
         else:
