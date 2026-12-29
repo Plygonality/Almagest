@@ -16,3 +16,5 @@ Not in version 1, on purpose.
 - Find out why EEVEE draws point-cloud stars at 64% of the Cycles brightness.
 - List and clean up VDB files that no scene uses.
 - Add macOS builds.
+- Dust beyond 1,250 pc. The map of Zenodo record 11448780 reaches 2.8 kpc, but its public files sample the sky every degree, about 35 pc at 2 kpc: too coarse for single clouds. It also comes as NumPy pickles, which can run code when opened.
+- Remove the continuum and match the sharpness of cubes before combining them.

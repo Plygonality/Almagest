@@ -6,7 +6,8 @@ import os
 
 import bpy
 import numpy as np
-from bpy.props import EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty, StringProperty
+from bpy.props import (CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty,
+                       StringProperty)
 from bpy_extras.io_utils import ExportHelper
 
 from ..core import AlmagestError, cube_process, splats
@@ -60,30 +61,33 @@ def _read(cloud, name, field, width=1):
     return out.reshape(-1, width) if width > 1 else out
 
 
-def _along(positions, spectral, length):
+def _channel_names(r):
+    return [f"alm_value_{i + 1}" for i in range(len(r["elements"]))]
+
+
+def _along(positions, r):
     """0 to 1 from the first to the last channel."""
-    if not spectral:
+    if not r["spectral"]:
         return np.zeros(len(positions))
-    return np.clip(positions[:, "XYZ".index(spectral["axis"])] / length + 0.5, 0, 1)
+    axis = "XYZ".index(r["spectral"]["axis"])
+    return np.clip(positions[:, axis] / (r["pixel_size"][axis] * r["source_shape"][axis]) + 0.5, 0, 1)
 
 
-def _length(r):
-    """Blender units along the spectral axis."""
-    axis = "XYZ".index(r["spectral"]["axis"]) if r["spectral"] else 2
-    return r["pixel_size"][axis] * r["source_shape"][axis]
-
-
-def look(positions, values, r, depth_factor, settings):
+def look(cloud, r, depth_factor, settings):
     """``(opacity, linear colour)`` of every splat."""
-    rgb = splats.colours(settings.color_by, values, _along(positions, r["spectral"], _length(r)),
+    if "elements" in r:
+        light, rgb = splats.mix([_read(cloud, name, "value") for name in _channel_names(r)],
+                                [e.strength for e in settings.elements], [e.color for e in settings.elements], settings.contrast)
+        return splats.alpha(light, depth_factor, settings.strength), rgb
+    positions, values = _read(cloud, "position", "vector", 3), _read(cloud, "alm_value", "value")
+    rgb = splats.colours(settings.color_by, values, _along(positions, r),
                          settings.color, settings.low, settings.middle, settings.high)
     return splats.alpha(values, depth_factor, settings.strength), rgb
 
 
 def _refresh(obj):
     cloud = obj.data
-    opacity, rgb = look(_read(cloud, "position", "vector", 3), _read(cloud, "alm_value", "value"),
-                        json.loads(obj["alm_report"]), obj["alm_depth_factor"], obj.almagest_splats)
+    opacity, rgb = look(cloud, json.loads(obj["alm_report"]), obj["alm_depth_factor"], obj.almagest_splats)
     base = np.empty((len(opacity), 4), np.float32)
     base[:, :3] = splats.base_colour(rgb)
     cutoff = splats.BLENDER_CUTOFF if obj["alm_engine"] == "CYCLES" else 0
@@ -98,7 +102,17 @@ def _changed(self, _context):
         _refresh(obj)
 
 
+class AlmagestElement(bpy.types.PropertyGroup):
+    """One of the values that add up to an object with several colours."""
+    strength: FloatProperty(name="Strength", default=1.0, min=0.0, soft_max=10.0, update=_changed)
+    color: FloatVectorProperty(name="Color", subtype="COLOR", size=3, min=0, max=1, default=WHITE, update=_changed)
+
+
 class AlmagestSplats(bpy.types.PropertyGroup):
+    elements: CollectionProperty(type=AlmagestElement)
+    contrast: FloatProperty(name="Color Contrast", default=1.0, min=1.0, soft_max=6.0, update=_changed,
+                            description="1 mixes the colours by the light of each element. Higher values favour the "
+                                        "strongest element. The brightness stays the same")
     strength: FloatProperty(name="Strength", default=1.0, min=0.0, soft_max=10.0, update=_changed,
                             description="Light per Blender unit, as in the material of a volume")
     color_by: EnumProperty(name="Color By", default=splats.SINGLE, update=_changed, items=[
@@ -120,13 +134,16 @@ def create(context, cube, result, name):
         created.append((bpy.data.pointclouds, cloud))
         cloud.resize(n)
         cloud.type = "GAUSSIAN_SPLAT"
-        _write(cloud, "position", "FLOAT_VECTOR", "vector", splats.spread(result.positions, result.cell))
+        _write(cloud, "position", "FLOAT_VECTOR", "vector", splats.spread(result.positions, result.cell)
+               if result.regular else result.positions)
         _write(cloud, "scale", "FLOAT_VECTOR", "vector", np.full((n, 3), result.sigma))
         _write(cloud, "rotation", "QUATERNION", "value", np.tile((1.0, 0.0, 0.0, 0.0), (n, 1)))
         _write(cloud, "alm_value", "FLOAT", "value", result.values)
+        if "elements" in r:
+            for channel, values in zip(_channel_names(r), result.channels):
+                _write(cloud, channel, "FLOAT", "value", values)
         obj = bpy.data.objects.new(name, cloud)
         created.append((bpy.data.objects, obj))
-        obj["alm_type"] = TYPE
         obj["alm_label"], obj["alm_unit"], obj["alm_stretch"] = r["label"], r["unit"], r["stretch"]
         obj["alm_low"], obj["alm_high"] = r["limits"]
         obj["alm_sigma"], obj["alm_depth_factor"] = result.sigma, result.depth_factor
@@ -134,10 +151,21 @@ def create(context, cube, result, name):
         obj["alm_engine"] = _engine(context.scene)
         if splats.red_end_is_first(r["spectral"]):
             obj.almagest_splats.low, obj.almagest_splats.high = RED, BLUE
+        obj.almagest_splats.strength = r.get("strength", 1.0)
+        if "palette" in r:
+            settings = obj.almagest_splats
+            settings.low, settings.middle, settings.high = r["palette"]
+            settings.color_by = splats.VALUE
+        for element in r.get("elements", ()):
+            item = obj.almagest_splats.elements.add()
+            item.name = element["name"]
+            item.strength, item.color = element["strength"], element["colour"]
+        obj["alm_type"] = TYPE          # from here on, a changed setting updates the splats
         _refresh(obj)
         text = bpy.data.texts.new(f"Almagest Report {name}")
         created.append((bpy.data.texts, text))
         text.write(cube_process.to_text(r))
+        obj.location = r.get("location", (0, 0, 0))
         context.collection.objects.link(obj)
     except BaseException:
         for collection, block in reversed(created):
@@ -148,6 +176,29 @@ def create(context, cube, result, name):
     obj.select_set(True)
     context.view_layer.objects.active = obj
     return obj
+
+
+def _plain_look(made, nodes):
+    """Opacity and colour from the material of a volume."""
+    strength = nodes["Strength"].inputs[1].default_value if "Strength" in nodes else 1.0
+    rgb = np.array(nodes["Emission"].inputs["Color"].default_value if "Emission" in nodes else WHITE)[:3]
+    if "Color by Value" in nodes:
+        ramp = nodes["Color by Value"].color_ramp
+        table = np.array([ramp.evaluate(i / 255)[:3] for i in range(256)])
+        rgb = np.stack([np.interp(made.values, np.linspace(0, 1, 256), c) for c in table.T], 1)
+    return splats.alpha(made.values, made.depth_factor, strength), rgb
+
+
+def _element_look(made, nodes, r):
+    strengths, colours = [], []
+    for i, element in enumerate(r["elements"], 1):
+        strength, emission = nodes.get(f"Strength {i}"), nodes.get(f"Emission {i}")
+        strengths.append(strength.inputs[1].default_value if strength else element["strength"])
+        colours.append(emission.inputs["Color"].default_value[:3] if emission else element["colour"])
+    contrast = nodes["Color Contrast"].outputs[0].default_value if "Color Contrast" in nodes else 1.0
+    light, rgb = splats.mix(made.channels, strengths, colours, contrast)
+    master = nodes["Strength"].outputs[0].default_value if "Strength" in nodes else r.get("strength", 1.0)
+    return splats.alpha(light, made.depth_factor, master), rgb
 
 
 class ALMAGEST_OT_export_splats(bpy.types.Operator, ExportHelper):
@@ -169,9 +220,9 @@ class ALMAGEST_OT_export_splats(bpy.types.Operator, ExportHelper):
         r = json.loads(obj["alm_report"])
         try:
             if obj["alm_type"] == TYPE:
-                positions, values = _read(obj.data, "position", "vector", 3), _read(obj.data, "alm_value", "value")
+                positions = _read(obj.data, "position", "vector", 3)
                 sigma, kept = obj["alm_sigma"], r["splats"]["light_kept"]
-                opacity, rgb = look(positions, values, r, obj["alm_depth_factor"], obj.almagest_splats)
+                opacity, rgb = look(obj.data, r, obj["alm_depth_factor"], obj.almagest_splats)
             else:
                 made = splats.from_values(*vdb.read(bpy.path.abspath(obj.data.filepath)),
                                           max(1, int(self.splat_budget * 1e6)))
@@ -179,13 +230,16 @@ class ALMAGEST_OT_export_splats(bpy.types.Operator, ExportHelper):
                 sigma, kept = made.sigma, made.report["light_kept"]
                 material = obj.active_material
                 nodes = material.node_tree.nodes if material and material.node_tree else {}
-                strength = nodes["Strength"].inputs[1].default_value if "Strength" in nodes else 1.0
-                colour = nodes["Emission"].inputs["Color"].default_value if "Emission" in nodes else WHITE
-                opacity = splats.alpha(made.values, made.depth_factor, strength)
-                rgb = np.array(colour)[:3]
+                if "elements" in r:
+                    opacity, rgb = _element_look(made, nodes, r)
+                else:
+                    opacity, rgb = _plain_look(made, nodes)
             comments = ["Made with Almagest from " + r["file"], r["label"], f"Light kept: {kept:.1%}"]
             if r["spectral"]:
                 comments.append(f"{r['spectral']['axis']} is spectral, not physical depth")
+            if "location" in r:
+                comments.append("Centred on the object. Its place in the scene, in Blender units: "
+                                + " ".join(f"{v:g}" for v in r["location"]))
             part = path + ".part"
             try:
                 splats.write_ply(part, positions, opacity, sigma, rgb, comments)
@@ -200,7 +254,7 @@ class ALMAGEST_OT_export_splats(bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
 
-_classes = (AlmagestSplats, ALMAGEST_OT_export_splats)
+_classes = (AlmagestElement, AlmagestSplats, ALMAGEST_OT_export_splats)
 
 
 def register():

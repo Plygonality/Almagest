@@ -83,8 +83,23 @@ class ALMAGEST_PT_cubes(_Panel, bpy.types.Panel):
         self.layout.operator("almagest.open_cube", icon="IMPORT")
 
 
+class ALMAGEST_PT_region(_Panel, bpy.types.Panel):
+    bl_label = "Regions of Space"
+
+    def draw(self, context):
+        self.layout.operator("almagest.import_region", icon="IMPORT")
+
+
+class ALMAGEST_PT_nebulae(_Panel, bpy.types.Panel):
+    bl_label = "Nebulae"
+
+    def draw(self, context):
+        self.layout.operator("almagest.open_elements", icon="IMPORT")
+        self.layout.operator("almagest.open_points", icon="IMPORT")
+
+
 class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
-    bl_label = "Selected Cube"
+    bl_label = "Selected Object"
 
     @classmethod
     def poll(cls, context):
@@ -94,12 +109,17 @@ class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
     def draw(self, context):
         layout, obj = self.layout, context.object
         r = json.loads(obj["alm_report"])
-        unit = r["unit"] or "(no unit)"
         col = layout.column(align=True)
         col.label(text=r["label"][0].upper() + r["label"][1:])
+        if r.get("region"):
+            region = r["region"]
+            col.label(text=f"{region['distance']:g} pc away, {region['size']:g} pc wide")
+            col.label(text=f"1 pc = {region['units_per_parsec']:g} units, {region['frame']} axes")
         if r["spectral"]:
             col.label(text=f"{r['spectral']['axis']} is not physical depth", icon="INFO")
-        col.label(text=f"0 to 1 = {r['limits'][0]:g} to {r['limits'][1]:g} {unit}")
+        for e in r.get("elements", [{"name": "", "limits": r["limits"], "unit": r["unit"]}]):
+            name = f"{e['name']}: " if e["name"] else ""
+            col.label(text=f"{name}0 to 1 = {e['limits'][0]:g} to {e['limits'][1]:g} {e['unit'] or '(no unit)'}")
         col.label(text=f"Stretch: {r['stretch'].lower()}")
         if r["sky"]:
             col.label(text=f"{r['sky']['east_name']} increases to {r['sky']['east_towards']}")
@@ -116,7 +136,19 @@ class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
         layout.use_property_decorate = False
         if "Strength" in nodes and nodes["Strength"].type == "MATH":
             layout.prop(nodes["Strength"].inputs[1], "default_value", text="Strength")
-        if "Emission" in nodes and nodes["Emission"].type == "EMISSION":
+        elif "Strength" in nodes and nodes["Strength"].type == "VALUE":
+            layout.prop(nodes["Strength"].outputs[0], "default_value", text="Strength")
+        if "elements" in r and "Color Contrast" in nodes and nodes["Color Contrast"].type == "VALUE":
+            layout.prop(nodes["Color Contrast"].outputs[0], "default_value", text="Color Contrast")
+        for i, element in enumerate(r.get("elements", ()), 1):
+            strength, emission = nodes.get(f"Strength {i}"), nodes.get(f"Emission {i}")
+            if strength and emission:
+                col = layout.column(align=True)
+                col.prop(emission.inputs["Color"], "default_value", text=element["name"])
+                col.prop(strength.inputs[1], "default_value", text="Strength")
+        if "Color by Value" in nodes and nodes["Color by Value"].type == "VALTORGB":
+            layout.template_color_ramp(nodes["Color by Value"], "color_ramp", expand=False)
+        elif "Emission" in nodes and nodes["Emission"].type == "EMISSION":
             layout.prop(nodes["Emission"].inputs["Color"], "default_value", text="Color")
         layout.prop(obj.data, "filepath", text="VDB")
         if not os.path.isfile(bpy.path.abspath(obj.data.filepath)):
@@ -129,6 +161,21 @@ class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
         layout.use_property_split = True
         layout.use_property_decorate = False
         layout.prop(settings, "strength")
+        if settings.elements:
+            layout.prop(settings, "contrast")
+        for element in settings.elements:
+            col = layout.column(align=True)
+            col.prop(element, "color", text=element.name)
+            col.prop(element, "strength")
+        if not settings.elements:
+            self.draw_colours(layout, settings, r)
+        camera = context.scene.camera
+        if camera and camera.type == "CAMERA" and camera.data.type == "ORTHO":
+            box = layout.box().column(align=True)
+            box.label(text="Cycles can show splats black when an", icon="ERROR")
+            box.label(text="orthographic camera looks exactly along an axis.")
+
+    def draw_colours(self, layout, settings, r):
         layout.prop(settings, "color_by")
         if settings.color_by == "SINGLE":
             layout.prop(settings, "color")
@@ -144,14 +191,10 @@ class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
             col.prop(settings, "low", text=first)
             col.prop(settings, "middle", text="Middle")
             col.prop(settings, "high", text=last)
-        camera = context.scene.camera
-        if camera and camera.type == "CAMERA" and camera.data.type == "ORTHO":
-            box = layout.box().column(align=True)
-            box.label(text="Cycles can show splats black when an", icon="ERROR")
-            box.label(text="orthographic camera looks exactly along an axis.")
 
 
-_classes = (ALMAGEST_PT_gaia, ALMAGEST_PT_query, ALMAGEST_PT_stars, ALMAGEST_PT_cubes, ALMAGEST_PT_cube)
+_classes = (ALMAGEST_PT_gaia, ALMAGEST_PT_query, ALMAGEST_PT_stars, ALMAGEST_PT_cubes, ALMAGEST_PT_region,
+            ALMAGEST_PT_nebulae, ALMAGEST_PT_cube)
 
 
 def register():

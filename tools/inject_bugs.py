@@ -1,4 +1,4 @@
-"""Prove that the tests work: put five known bugs into copies of the code.
+"""Prove that the tests work: put known bugs into copies of the code.
 
     python tools/inject_bugs.py PATH_TO_BLENDER
 
@@ -25,6 +25,12 @@ BUGS = {
         "blender/nodes_stars.py", "pick(6, seen, luminosity)", "pick(6, seen, seen)"),
     "splat light not matched to the cell": (
         "core/splats.py", "/ (2 * np.pi * self.sigma**2)", "/ (np.pi * self.sigma**2)"),
+    "falling velocities read as rising": (
+        "core/elements.py", "rising = own[-1] > own[0]", "rising = True"),
+    "larger voxels make points brighter": (
+        "core/points.py", " * (cell / voxel)**3", ""),
+    "dust map interpolated backwards": (
+        "core/healpix.py", "weights[2 * k + 1] = 1 - f, f", "weights[2 * k + 1] = f, 1 - f"),
     "source_id stored as float": (
         "core/source_id.py", "ids.astype(np.int64).view(np.uint64)",
         "ids.astype(np.float64).astype(np.int64).view(np.uint64)"),

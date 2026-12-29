@@ -35,7 +35,7 @@ class ALMAGEST_OT_show_report(bpy.types.Operator):
     def draw(self, context):
         """The main facts. Everything is in the saved text."""
         r, layout = self._data, self.layout
-        cube = "source_voxels" in r
+        cube = "rows" not in r
 
         def counts(title, items):
             if not items:
@@ -52,7 +52,7 @@ class ALMAGEST_OT_show_report(bpy.types.Operator):
         if cube:
             col = layout.column(align=True)
             col.label(text=f"{r['file']}: {r['label']}", icon="TEXT")
-            for label, value in cube_process.facts(r)[3:]:
+            for label, value in cube_process.facts(r)[0 if "facts" in r else 3:]:
                 split = col.split(factor=0.3)
                 split.label(text=label)
                 split.label(text=value)

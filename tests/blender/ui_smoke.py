@@ -58,6 +58,24 @@ def cube():
     return str(path)
 
 
+def shell():
+    """Synthetic points with two values."""
+    p = np.random.default_rng(3).normal(size=(3000, 3))
+    p /= np.linalg.norm(p, axis=1)[:, None]
+    path = TMP / "synthetic shell.csv"
+    np.savetxt(path, np.column_stack([p, p[:, 0] < 0, p[:, 0] >= 0]), "%.6f", ",", header="x,y,z,a,b", comments="")
+    return str(path)
+
+
+def until(condition, seconds=30):
+    """Wait for the result of a background import, and then for the interface to show it."""
+    for _ in range(seconds * 5):
+        if condition():
+            break
+        yield 0.2
+    yield 1
+
+
 def script():
     """Each yield waits that many seconds so Blender can handle events and redraw."""
     area = next(a for a in bpy.context.window_manager.windows[0].screen.areas if a.type == "VIEW_3D")
@@ -70,7 +88,7 @@ def script():
     yield 1.5
     shot("dialog")
     key("RET")
-    yield 3
+    yield from until(lambda: data()[1] > before[1])
     shot("report")
     assert data()[1] == before[1] + 1, "the import did not finish"
     key("ESC")
@@ -104,7 +122,7 @@ def script():
     ops.import_cube("INVOKE_DEFAULT", filepath=path, depth=2.0, folder=folder)
     yield 1.5
     key("RET")
-    yield 3
+    yield from until(lambda: data()[3] > before[3])
     assert data()[3] == before[3] + 1, "the cube import did not finish"
     shot("cube_report")
     key("ESC")
@@ -119,13 +137,68 @@ def script():
     yield 0.5
     assert data() == before, "one undo did not remove the cube"
 
+    # Elements: without a depth the dialog must open again.
+    ops.open_elements("EXEC_DEFAULT", filepath=path)
+    yield 1.5
+    shot("elements_dialog")
+    key("RET")
+    yield 1.5
+    shot("elements_dialog_again")
+    assert data() == before, "elements were imported without a depth"
+    key("ESC")
+    yield 0.5
+    ops.import_elements("INVOKE_DEFAULT", file_1=path, name_1="Hydrogen", name_2="Other", count=2, depth=2.0,
+                        folder=folder)
+    yield 1.5
+    key("RET")
+    yield from until(lambda: data()[3] > before[3])
+    assert data()[3] == before[3] + 1, "the import by element did not finish"
+    shot("elements_report")
+    key("ESC")
+    yield 0.5
+    next(r for r in area.regions if r.type == "UI").active_panel_category = "Almagest"
+    yield 1
+    shot("elements_sidebar")
+    bpy.ops.ed.undo()
+    yield 0.5
+    assert data() == before, "one undo did not remove the elements"
+
+    # Points: without a value column the dialog must open again.
+    ops.open_points("EXEC_DEFAULT", filepath=shell())
+    yield 1.5
+    shot("points_dialog")
+    key("RET")
+    yield 1.5
+    assert data() == before, "points were imported without a value"
+    key("ESC")
+    yield 0.5
+    ops.import_points("INVOKE_DEFAULT", files=shell(), value_1="a", value_2="b", folder=folder)
+    yield 1.5
+    shot("points_dialog_filled")
+    key("RET")
+    yield from until(lambda: data()[3] > before[3])
+    assert data()[3] == before[3] + 1, "the point import did not finish"
+    key("ESC")
+    yield 0.5
+    bpy.ops.ed.undo()
+    yield 0.5
+    assert data() == before, "one undo did not remove the points"
+
+    # Regions. Without a map, the dialog tells where to get it.
+    ops.import_region("INVOKE_DEFAULT")
+    yield 1.5
+    shot("region_dialog")
+    key("ESC")
+    yield 0.5
+    assert data() == before, "closing the region dialog left data behind"
+
     if "type" not in bpy.types.PointCloud.bl_rna.properties:
         return                                          # Blender 5.2 has no splats
     ops.import_cube("INVOKE_DEFAULT", filepath=path, depth=2.0, folder=folder, output="SPLATS")
     yield 1.5
     shot("splat_dialog")
     key("RET")
-    yield 3
+    yield from until(lambda: data()[1] > before[1])
     assert data()[1] == before[1] + 1 and data()[3] == before[3], "the splat import did not finish"
     key("ESC")
     yield 0.5

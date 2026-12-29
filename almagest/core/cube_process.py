@@ -286,7 +286,11 @@ def _size(shape):
 
 
 def facts(r):
-    """``[(label, text)]`` for the report."""
+    """``[(label, text)]`` for the report. Other kinds of import bring their own."""
+    return (list(map(tuple, r["facts"])) if "facts" in r else _cube_facts(r)) + _splat_facts(r)
+
+
+def _cube_facts(r):
     unit = f" {r['unit']}" if r["unit"] else ""
     rows = [("File", r["file"]), ("HDU", f"{r['hdu']} {r['hdu_name']}".strip()), ("Type", r["label"]),
             ("Unit", r["unit"] or "not given"), ("FITS axes to X, Y, Z", ", ".join(map(str, r["fits_axes"]))),
@@ -307,6 +311,11 @@ def facts(r):
     if spectral and spectral["first"] is not None:
         rows.append((f"{spectral['axis']} axis", f"{spectral['name'] or 'spectral'}, {spectral['first']:g} to "
                                                  f"{spectral['last']:g} {spectral['unit']}".rstrip()))
+    return rows
+
+
+def _splat_facts(r):
+    rows = []
     if "splats" in r:
         s = r["splats"]
         rows += [("Gaussian splats", f"{s['cells']['splats']:,}, calculated from the values"),
@@ -318,14 +327,16 @@ def facts(r):
 
 def count_sections(r):
     """``[(title, {label: count})]`` for the report."""
-    rows = [("Source voxels", {**r["source_voxels"], **r["invalid"]}), ("Volume voxels", r["output_voxels"])]
+    rows = list(map(tuple, r["counts"])) if "counts" in r else [
+        ("Source voxels", {**r["source_voxels"], **r["invalid"]}), ("Volume voxels", r["output_voxels"])]
     if "splats" in r:
         rows.append(("Splat cells", r["splats"]["cells"]))
     return rows
 
 
 def to_text(r):
-    lines = ["ALMAGEST CUBE IMPORT REPORT", "=" * 27, ""]
+    title = r.get("title", "ALMAGEST CUBE IMPORT REPORT")
+    lines = [title, "=" * len(title), ""]
     lines += [f"{label + ':':<24}{value}" for label, value in facts(r)]
     for title, counts in count_sections(r):
         lines += ["", title] + [f"  {n:>16,}  {label}" for label, n in counts.items()]

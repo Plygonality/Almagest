@@ -22,14 +22,24 @@ def free_name(folder, stem):
     raise AlmagestError(f"Too many VDB files named '{stem}' in {folder}.")
 
 
-def make_grid(cube):
+def grid_names(count):
+    return [f"element_{i + 1}" for i in range(count)]
+
+
+def make_grids(cube):
+    if cube.values.ndim == 3:
+        return [make_grid(cube, cube.values, GRID)]
+    return [make_grid(cube, v, name) for v, name in zip(cube.values, grid_names(len(cube.values)))]
+
+
+def make_grid(cube, values, name):
     import openvdb
     grid = openvdb.FloatGrid(0.0)
     # Zeros become empty space. OpenVDB silently misplaces voxels of a non-contiguous array.
-    grid.copyFromArray(np.ascontiguousarray(cube.values, dtype=np.float32))
+    grid.copyFromArray(np.ascontiguousarray(values, dtype=np.float32))
     (sx, sy, sz), (x, y, z) = cube.grid.voxel_size, cube.grid.origin
     grid.transform = openvdb.createLinearTransform([[sx, 0, 0, 0], [0, sy, 0, 0], [0, 0, sz, 0], [x, y, z, 1]])
-    grid.name = GRID
+    grid.name = name
     grid.gridClass = openvdb.GridClass.FOG_VOLUME
     r = cube.report
     grid.updateMetadata({
@@ -44,12 +54,16 @@ def read(path):
     """``(values, voxel size, origin)`` of a file that write() made."""
     import openvdb
     try:
-        grid = openvdb.read(path, GRID)
+        grids = {g.name: g for g in openvdb.readAll(path)[0]}
+        grid = grids.get(GRID) or grids[grid_names(1)[0]]
     except Exception as e:
         raise AlmagestError(f"Cannot read the VDB file {path}: {e}") from e
     r = json.loads(grid["alm_report"])
-    values = np.zeros(r["shape"], np.float32)
-    grid.copyToArray(values)
+    parts = [grid] if GRID in grids else [grids[name] for name in grid_names(len(r["elements"]))]
+    values = np.zeros((len(parts), *r["shape"]), np.float32)
+    for part, out in zip(parts, values):
+        part.copyToArray(out)
+    values = values[0] if GRID in grids else values
     origin = grid.transform.indexToWorld((0, 0, 0))
     corner = grid.transform.indexToWorld((1, 1, 1))
     return values, tuple(b - a for a, b in zip(origin, corner)), tuple(origin)
@@ -73,10 +87,10 @@ def write(cube, folder, stem, cancelled=lambda: False):
                                 f"needed, {free / 1e9:.1f} GB free.")
         path = free_name(folder, stem)
         part = path + ".part"
-        grid = make_grid(cube)
+        grids = make_grids(cube)
         check()
         try:
-            openvdb.write(part, grids=[grid])
+            openvdb.write(part, grids=grids)
         except Exception as e:                  # openvdb raises its own C++ exception types
             raise AlmagestError(f"Cannot write the VDB file in {folder}: {e}") from e
         check()

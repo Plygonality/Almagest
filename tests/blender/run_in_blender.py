@@ -92,9 +92,9 @@ def add_camera(distance, angle=0.2):
     return cam
 
 
-def one_star(ra=0.0, plx=1000.0, g=0.0):
+def one_star(ra=0.0, plx=1000.0, g=0.0, dec=0):
     path = TMP / "one.csv"
-    path.write_text(f"ra,dec,parallax,parallax_error,phot_g_mean_mag,teff_gspphot\n{ra},0,{plx},0.001,{g},\n")
+    path.write_text(f"ra,dec,parallax,parallax_error,phot_g_mean_mag,teff_gspphot\n{ra},{dec},{plx},0.001,{g},\n")
     return path
 
 
@@ -135,7 +135,7 @@ def test_disable_and_enable_again():
         assert hasattr(bpy.types, "ALMAGEST_PT_gaia") and hasattr(bpy.types.WindowManager, "almagest")
     entries = [f.__module__.rpartition(".")[2] for f in bpy.types.TOPBAR_MT_file_import._dyn_ui_initialize()
                if f.__module__.startswith(MODULE)]
-    assert sorted(entries) == ["ops_cube", "ops_gaia"], entries      # one each, also after enabling again
+    assert sorted(entries) == ["ops_cube", "ops_elements", "ops_gaia", "ops_points", "ops_region"], entries      # one each, also after enabling again
 
 
 def test_attributes_match_core():
@@ -781,6 +781,238 @@ def test_failed_splats_leave_nothing():
     finally:
         splat._refresh = original
     assert (blocks(), vdb_files()) == before
+
+
+def dust_file():
+    """A synthetic dust map: one round cloud at l 210, b -19, 400 pc."""
+    path = TMP / "dust.fits"
+    if not path.exists():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("synthetic_dust", ROOT / "tests" / "core" / "synthetic_dust.py")
+        sys.modules.setdefault("almagest", sys.modules[MODULE])
+        sys.modules.setdefault("almagest.core", mod("core"))
+        sys.modules.setdefault("almagest.core.healpix", mod("core.healpix"))
+        maker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(maker)
+        l, b = np.radians(210), np.radians(-19)
+        centre = 400 * np.array([np.cos(b) * np.cos(l), np.cos(b) * np.sin(l), np.sin(b)])
+        maker.write_map(path, maker.blob(centre, 30), nside=32)
+    return str(path)
+
+
+def import_region(**kwargs):
+    kwargs = {"l": 210, "b": -19, "distance": 400, "size": 200, "voxel_budget": 0.03, "folder": str(TMP / "vdb")} | kwargs
+    assert bpy.ops.almagest.import_region(filepath=dust_file(), **kwargs) == {"FINISHED"}
+    return bpy.context.object
+
+
+def test_region_lies_among_the_stars():
+    """A star at the centre of the cloud must be in the middle of the imported box."""
+    from astropy import units as u
+    from astropy.coordinates import SkyCoord
+    c = SkyCoord(210 * u.deg, -19 * u.deg, frame="galactic").icrs
+    for frame in ("ICRS", "GALACTIC"):
+        reset()
+        stars = import_gaia(one_star(ra=c.ra.deg, dec=c.dec.deg, plx=2.5), frame=frame, units_per_parsec=0.1)
+        star = np.array(stars.matrix_world) @ (*read(stars.data, "position", 3, field="vector")[0], 1)
+        for output in ("VOLUME", "SPLATS") if splat_support() else ("VOLUME",):
+            obj = import_region(frame=frame, units_per_parsec=0.1, output=output)
+            bpy.context.view_layer.update()
+            assert np.allclose(obj.matrix_world.translation, star[:3], atol=2e-3), (frame, output)
+            r = json.loads(obj["alm_report"])
+            assert r["kind"] == "region" and np.isclose(r["strength"], 0.25)
+            strength = obj.almagest_splats.strength if output == "SPLATS" else \
+                obj.active_material.node_tree.nodes["Strength"].inputs[1].default_value
+            assert np.isclose(strength, 0.25)
+            if output == "SPLATS":
+                p, v = read(obj.data, "position", 3, field="vector"), read(obj.data, "alm_value")
+                assert np.linalg.norm((p * v[:, None]).sum(0) / v.sum()) < 0.5      # of a box of 20
+    out = TMP / "region.txt"
+    assert bpy.ops.almagest.save_report(filepath=str(out)) == {"FINISHED"} and "does not glow" in out.read_text()
+
+
+def test_region_from_the_cloud_list_and_clear_errors():
+    ops = bpy.ops.almagest.import_region
+    before = blocks()
+    for bad, message in (({"cloud": "Nowhere"}, "not in the list"), ({"filepath": ""}, "Choose the dust map"),
+                         ({"distance": 5000}, "outside the map")):
+        try:
+            ops(**({"filepath": dust_file(), "folder": str(TMP / "vdb")} | bad))
+            raise AssertionError("no error")
+        except RuntimeError as e:
+            assert message in str(e), e
+    assert blocks() == before
+    obj = import_region(cloud="Orion, 420 pc", l=209, b=-17, distance=420)
+    r = json.loads(obj["alm_report"])["region"]
+    assert r["distance"] == 420 and obj.name.startswith("l209")     # another position is not called Orion
+
+
+def element_cube(name, centre, brightness, falling=False):
+    """A synthetic velocity cube with one round blob; centre in pixels."""
+    from astropy.io import fits
+    z, y, x = np.mgrid[:24, :24, :24]
+    data = brightness * np.exp(-((x - centre[0])**2 + (y - centre[1])**2 + (z - centre[2])**2) / 18)
+    h = fits.Header()
+    h.update(CTYPE1="RA---TAN", CTYPE2="DEC--TAN", CTYPE3="VRAD", CUNIT3="km/s", CRVAL1=80., CRVAL2=10., CRPIX1=12.5,
+             CRPIX2=12.5, CRPIX3=1., CDELT1=-.001, CDELT2=.001, CDELT3=1., BUNIT="K")
+    if falling:
+        data = data[::-1]
+        h.update(CRVAL3=23., CDELT3=-1.)
+    path = TMP / name
+    fits.PrimaryHDU(data.astype("f4"), h).writeto(path, overwrite=True)
+    return str(path)
+
+
+def import_elements(**kwargs):
+    files = {"file_1": element_cube("red.fits", (6, 12, 12), 1), "file_2": element_cube("blue.fits", (17, 12, 16), 1, True)}
+    kwargs = files | {"count": 2, "name_1": "Red", "name_2": "Blue", "color_1": (1, 0, 0), "color_2": (0, 0, 1),
+                      "stretch": "LINEAR", "low_percentile": 0, "high_percentile": 100, "size": 2.0, "depth": 2.0,
+                      "folder": str(TMP / "vdb")} | kwargs
+    assert bpy.ops.almagest.import_elements(**kwargs) == {"FINISHED"}
+    return bpy.context.object
+
+
+def coloured_light(obj, view=(0.01, -1, 0.02)):     # X to the right, Z up
+    """Red, green and blue light, and the place of red and blue in the image."""
+    light = splat_light(obj, view)
+    image = bpy.data.images.load(bpy.context.scene.render.filepath, check_existing=False)
+    pixels = np.empty(len(image.pixels), np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(*image.size[::-1], 4)
+    bpy.data.images.remove(image)
+    columns = np.arange(pixels.shape[1])
+    return light, [(pixels[:, :, c].sum(0) * columns).sum() / pixels[:, :, c].sum() for c in (0, 2)]
+
+
+def test_elements_have_their_own_colour_place_and_strength():
+    results = {}
+    for output in ("VOLUME", "SPLATS") if splat_support() else ("VOLUME",):
+        reset()
+        add_camera(12.0)
+        obj = import_elements(output=output)
+        light, (red, blue) = coloured_light(obj)
+        assert light[1] < 1e-4 and np.isclose(light[0], light[2], rtol=0.05), light
+        assert blue - red > 5, (red, blue)              # the blobs are 11 of 24 pixels apart
+        results[output] = light
+        if output == "SPLATS":
+            obj.almagest_splats.elements["Blue"].strength = 0
+        else:
+            obj.active_material.node_tree.nodes["Strength 2"].inputs[1].default_value = 0
+        changed = coloured_light(obj)[0]
+        assert changed[2] < 1e-4 and np.isclose(changed[0], light[0], rtol=0.03), (light, changed)
+    if len(results) == 2:
+        ratios = results["SPLATS"][[0, 2]] / results["VOLUME"][[0, 2]]
+        print("    splats / volume, red and blue:", ratios.round(3))
+        assert np.allclose(ratios, 1, atol=0.05)
+    out = TMP / "elements.txt"
+    assert bpy.ops.almagest.save_report(filepath=str(out)) == {"FINISHED"} and "not what the eye" in out.read_text()
+
+
+def test_colour_contrast_keeps_the_light():
+    """Two elements at one place, the second at half strength: 2 to 1, or 4 to 1 with contrast 2."""
+    same = element_cube("same.fits", (12, 12, 12), 1)
+    for output in ("VOLUME", "SPLATS") if splat_support() else ("VOLUME",):
+        reset()
+        add_camera(12.0)
+        obj, lights = import_elements(output=output, file_1=same, file_2=same), []
+        nodes = obj.active_material.node_tree.nodes if output == "VOLUME" else None
+        for contrast in (1, 2):
+            if nodes:
+                nodes["Strength 2"].inputs[1].default_value = 0.5
+                nodes["Color Contrast"].outputs[0].default_value = contrast
+                nodes["Strength"].outputs[0].default_value = 0.05       # thin, so that light only adds up
+            else:
+                settings = obj.almagest_splats
+                settings.elements["Blue"].strength, settings.contrast, settings.strength = 0.5, contrast, 0.05
+            lights.append(splat_light(obj, (0.01, -1, 0.02)))
+        first, second = lights
+        assert np.isclose(first[0] / first[2], 2, rtol=0.03) and np.isclose(second[0] / second[2], 4, rtol=0.03), lights
+        assert np.isclose(first.sum(), second.sum(), rtol=0.03), lights
+
+
+def test_elements_export_the_same_ply():
+    import_elements()
+    assert bpy.ops.almagest.export_splats(filepath=str(TMP / "a.ply")) == {"FINISHED"}
+    first = read_ply(TMP / "a.ply")
+    red, blue = first["f_dc_0"] > 1, first["f_dc_2"] > 1
+    assert red.any() and blue.any() and first["x"][red].mean() < first["x"][blue].mean() - 0.5
+    if splat_support():
+        import_elements(output="SPLATS")
+        assert bpy.ops.almagest.export_splats(filepath=str(TMP / "b.ply")) == {"FINISHED"}
+        second = read_ply(TMP / "b.ply")
+        assert all(np.allclose(first[k], second[k], atol=1e-4) for k in first.dtype.names)
+
+
+def points_file(name="points.csv"):
+    """Synthetic points in a thin shell. Red in the half with low x, blue in the other."""
+    p = np.random.default_rng(3).normal(size=(3000, 3))
+    p /= np.linalg.norm(p, axis=1)[:, None]
+    columns = np.column_stack([p, p[:, 0] < 0, p[:, 0] >= 0])
+    np.savetxt(TMP / name, columns, "%.6f", ",", header="x,y,z,a,b", comments="")
+    return str(TMP / name), p
+
+
+def import_points(**kwargs):
+    kwargs = {"files": points_file()[0], "x": "x", "y": "y", "z": "z", "value_1": "a", "value_2": "b",
+              "name_1": "Red", "name_2": "Blue", "stretch": "LINEAR", "high_percentile": 100,
+              "folder": str(TMP / "vdb")} | kwargs
+    assert bpy.ops.almagest.import_points(**kwargs) == {"FINISHED"}
+    return bpy.context.object
+
+
+def test_points_as_splats_and_as_a_volume():
+    points, results = points_file()[1], {}
+    for output in ("VOLUME", "SPLATS") if splat_support() else ("VOLUME",):
+        reset()
+        add_camera(12.0)
+        obj = import_points(output=output, voxel_budget=1)
+        if output == "SPLATS":
+            for element, colour in zip(obj.almagest_splats.elements, ((1, 0, 0), (0, 0, 1))):
+                element.color = colour
+            expected = (points - (points.min(0) + points.max(0)) / 2) * 2 / np.ptp(points, axis=0).max()
+            assert np.allclose(read(obj.data, "position", 3, field="vector"), expected, atol=2e-5)
+        else:
+            nodes = obj.active_material.node_tree.nodes
+            nodes["Emission 1"].inputs["Color"].default_value = (1, 0, 0, 1)
+            nodes["Emission 2"].inputs["Color"].default_value = (0, 0, 1, 1)
+        # Thin, because dense splats level off inside a pixel and the volume does not.
+        thin = json.loads(obj["alm_report"])["strength"] * 0.05
+        if output == "SPLATS":
+            obj.almagest_splats.strength = thin
+        else:
+            nodes["Strength"].outputs[0].default_value = thin
+        light, (red, blue) = coloured_light(obj)
+        assert light[0] > 1e-3 and light[1] < 1e-4 and blue - red > 3, (light, red, blue)
+        results[output] = light
+    if len(results) == 2:
+        ratios = results["SPLATS"][[0, 2]] / results["VOLUME"][[0, 2]]
+        print("    splats / volume, red and blue:", ratios.round(3))
+        assert np.allclose(ratios, 1, atol=0.05)
+
+
+def test_points_with_one_value_use_the_ordinary_colours():
+    for output in ("VOLUME", "SPLATS") if splat_support() else ("VOLUME",):
+        obj = import_points(value_2="", output=output)
+        assert "elements" not in json.loads(obj["alm_report"])
+        if output == "SPLATS":
+            obj.almagest_splats.color_by = "VALUE"
+            assert not obj.almagest_splats.elements
+        assert bpy.ops.almagest.export_splats(filepath=str(TMP / "one.ply")) == {"FINISHED"}
+
+
+def test_elements_and_points_fail_clearly_and_leave_nothing():
+    before = blocks()
+    e, p = import_elements, import_points
+    for call, bad, message in ((e, {"depth": 0.0}, "Set its depth"), (e, {"file_1": "", "file_2": ""}, "Choose a FITS"),
+                               (e, {"use_velocity": True, "velocity_low": 900, "velocity_high": 950}, "no planes"),
+                               (p, {"x": ""}, "column for X"), (p, {"value_1": "q"}, "not in the file"),
+                               (p, {"files": str(TMP / "none.csv")}, "not found")):
+        try:
+            call(**bad)
+            raise AssertionError("no error")
+        except RuntimeError as error:
+            assert message in str(error), error
+    assert blocks() == before
 
 
 def test_cancelled_vdb_writing_leaves_no_file():

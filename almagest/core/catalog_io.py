@@ -257,7 +257,7 @@ def _convert(role, column, name):
 
 def unit_factor(role, unit, name):
     """Factor from the file's unit to the unit the core uses."""
-    target = ROLES[role][1]
+    target = ROLES.get(role, (None, None))[1]
     if target is None or not unit:
         return 1.0
     from astropy import units as u

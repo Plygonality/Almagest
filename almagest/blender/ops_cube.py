@@ -21,7 +21,7 @@ def _hdu_items(_self, _context):
 
 def _stem(path):
     name = os.path.basename(path)
-    for ending in (".gz", ".fits", ".fit", ".fts"):
+    for ending in (".gz", ".fits", ".fit", ".fts", ".csv", ".ecsv", ".vot", ".xml"):
         name = name[:-len(ending)] if name.lower().endswith(ending) else name
     return name or "Cube"
 
@@ -29,11 +29,15 @@ def _stem(path):
 class ALMAGEST_AP_preferences(bpy.types.AddonPreferences):
     bl_idname = volume.PACKAGE
 
+    dust_map: StringProperty(
+        name="3D Dust Map", subtype="FILE_PATH",
+        description="mean_and_std_healpix.fits from doi.org/10.5281/zenodo.10658339. You download it once yourself")
     cache_folder: StringProperty(
         name="VDB Folder", subtype="DIR_PATH",
         description="Where cubes are stored while the .blend file is not saved. Empty: almagest_cache in your home folder")
 
     def draw(self, _context):
+        self.layout.prop(self, "dust_map")
         self.layout.prop(self, "cache_folder")
         self.layout.label(text="Saved .blend files use the folder almagest_cache beside the file.")
 

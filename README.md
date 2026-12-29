@@ -7,6 +7,8 @@ Almagest is an independent project. It is not made, endorsed or supported by ESA
 
 - **Gaia catalogues** become native point clouds, with every value stored as an attribute.
 - **FITS cubes** become OpenVDB volumes, or Gaussian splats in Blender 5.3, whose values can be traced back to the original unit.
+- **Regions of space**: the dust clouds within about 4,000 light-years, at their real distance, from a 3D map based on Gaia.
+- **Nebulae**: cubes combined with a colour for each element, or tables of measured 3D points.
 - **Every import has a report** of what was read, left out and assumed. The totals must add up, or the import fails.
 - **No network access, no telemetry.**
 
@@ -39,6 +41,25 @@ With the stars selected, the sidebar sets the look:
 
 If far stars are missing, raise the clip end of the camera and the viewport. The sidebar warns about the camera.
 
+## Import a region of space
+
+1. Download `mean_and_std_healpix.fits` (3.25 GB) once from [Zenodo](https://doi.org/10.5281/zenodo.10658339). Almagest never goes online itself.
+2. File > Import > **Region of Space (Almagest)**, and choose that file. Almagest remembers it.
+3. Pick one of 98 known clouds, such as Orion, Taurus or Perseus, or enter any position, distance and size.
+4. Import as a volume or as splats. If Gaia stars are in the scene, the dust takes over their scale and axes and lands at the right place among them.
+
+The map gives the density of dust between about 70 and 1,250 pc (225 to 4,060 light-years) from the Sun. It shows where the clouds are, not how they glow: the colours are chosen.
+
+## Import a nebula
+
+**Several cubes, one colour each.** File > Import > **FITS Cubes by Element (Almagest)**. Select up to three cubes of the same object together. Or select one cube along wavelength, raise **Elements**, and enter the rest wavelength of each line, such as `6562.8 Angstrom`. The first cube gives the grid; the others are placed on it by sky position and velocity.
+
+**Measured 3D points.** File > Import > **3D Points (Almagest)**. Choose the columns for the position and for one to three values. If every value has its own file, select the files together. Tables work, and also FITS images with one row per point.
+
+**Color Contrast** in the sidebar makes the strongest element win the colour. At 1 the colours mix by the light of each element. The brightness never changes with it.
+
+The Crab Nebula, from the [public data](https://github.com/thomasorb/M1_paper) of [Martin et al. (2021)](https://arxiv.org/abs/2101.02709): select `3dmap_XYZflux.fits`, `3dmap_XYZnii_ha.fits` and `3dmap_XYZsii_ha.fits` together. X is column 3, Y is column 1 and Z is column 2. Set **Values Are** to Total and Ratios, and use column 4 of each file as value 1, 2 and 3. +X then points towards the Earth.
+
 ## Import a cube
 
 1. File > Import > **FITS Cube (Almagest)**. `.fits`, `.fits.gz` and tile-compressed files work.
@@ -53,7 +74,7 @@ If far stars are missing, raise the clip end of the camera and the viewport. The
 |---|---|---|
 | Bright parts | Light keeps adding up | Light levels off towards the full colour |
 | Detail | Up to the voxel budget | Up to the splat budget; the faintest cells, with at most 1% of the light, are left out |
-| Colour | One colour, or your own material | One colour, by value, or by velocity |
+| Colour | One colour, by element, or your own material | One colour, by value, by velocity, or by element |
 | Stored in | A VDB file | The `.blend` file |
 
 The splats are calculated directly from the values. Nothing is trained or invented, and the report says how much of the light was kept. Colours by value or velocity are a way to show the data, not what the eye would see. By velocity, red is the end that moves away.
@@ -96,7 +117,16 @@ With *low* and *high* the values at the two percentiles, and x = (value − low)
 
 Splats are round, with σ = 0.6 of the size of a nearly cubic cell of volume V. A splat with mean stored value v gets opacity 1 − exp(−v · strength · V / 2πσ²). Overlapping splats then show 1 − exp(−τ), where τ is the light the volume emits along the same line.
 
+With several elements, a place with the light vᵢ·strengthᵢ of each element gets the sum of these as brightness, and the mean of the element colours as colour. The weight of each colour is its share of the light, raised to the power Color Contrast.
+
 NAXIS1, NAXIS2 and NAXIS3 become X, Y and Z, and nothing is flipped. Normally RA then increases towards −X, and the cube looks as it does on the sky when seen from +Z. The report states both.
+
+### Regions, velocities and points
+
+- **Dust** is interpolated as in the script of the map's authors: linear in the logarithm of the density, between the four nearest directions and then between two distances. For Perseus and Orion the result differs from theirs by less than one part in a million.
+- **Velocities** of cubes that are combined are radio velocities, c (1 − f / f₀). Wavelengths, frequencies and optical velocities are converted first.
+- **Points** become one splat each, at the measured position. Their size is the median distance to the nearest point, because the table holds no size. In a volume, every voxel holds the sum of its points.
+- **Total and Ratios:** with total T and ratios r₂ and r₃ to the first element, the elements get T / (1 + r₂ + r₃) times 1, r₂ and r₃.
 
 ## Stored data
 
@@ -116,6 +146,18 @@ NAXIS1, NAXIS2 and NAXIS3 become X, Y and Z, and nothing is flipped. Normally RA
 - EEVEE draws stars at about 64% of the brightness that Cycles gives. Use Cycles when absolute brightness matters.
 - Screen mode depends on the scene camera and shows correct brightness for one camera at a time.
 
+**Regions**
+- A pixel of the map is 0.23° on the sky, which is 1.6 pc at 400 pc. Its steps in distance are 0.6 pc at 100 pc, 2.3 pc at 400 pc and 5.7 pc at 1,000 pc. Real photos show far finer detail. Almagest does not add any.
+- Distances are less certain than positions on the sky, so clouds look stretched along the line towards the Sun.
+- Dust thinner than the low percentile is left out. This also hides the edges of the box. The report counts it.
+- The density is relative (extinction per parsec in the unit of the map), not a number of particles.
+- Nebulae beyond about 1,250 pc, such as the Eagle Nebula or the Crab, are not in this map. The maps that reach further are much coarser.
+
+**Elements and points**
+- Starlight in a cube along wavelength is not removed. Subtract the continuum first, or stars become streaks along the velocity axis.
+- Differences between the velocity frames of cubes give a warning. They are not corrected.
+- Cubes are not brought to the same sharpness before they are combined.
+
 **Cubes**
 - A spectral cube is not a 3D shape. Its depth is your choice.
 - Channels are drawn evenly spaced, even if their velocities or wavelengths are not. The report says so when that happens.
@@ -123,7 +165,7 @@ NAXIS1, NAXIS2 and NAXIS3 become X, Y and Z, and nothing is flipped. Normally RA
 - Clipped values cannot be recovered from the volume or the splats.
 - Splats: Cycles cuts off faint splats, so Almagest raises their opacity by 0.01 when the scene uses Cycles. In the tests, splats gave 97 to 99% of the expected light. EEVEE was within about 2% on one cube, measured without a graphics card.
 - Splats: an orthographic camera that looks exactly along an axis can show nothing in Cycles 5.3.1. Turn it slightly. The sidebar warns when the camera is orthographic.
-- Splats: each one is moved by up to a quarter of a cell, in a fixed pattern. Without this, EEVEE loses light when it looks straight at the grid.
+- Splats: each one is moved by up to half a cell, in a fixed pattern. Without this, the grid shows as lines, and EEVEE loses light when it looks straight at it.
 - The dialog of a very large `.fits.gz` opens slowly, because the headers must be decompressed first.
 
 ## Performance
@@ -158,8 +200,9 @@ python run_tests.py PATH_TO_BLENDER
 
 This runs the core tests, builds and validates both zips into `build/`, and tests the installed zip in a temporary Blender profile. Add `--ui` to also drive the real interface.
 
-- `python tools/inject_bugs.py PATH_TO_BLENDER` proves that five known bugs make tests fail.
+- `python tools/inject_bugs.py PATH_TO_BLENDER` proves that eight known bugs make tests fail.
 - `python tools/benchmark.py PATH_TO_BLENDER` measures the table above.
+- `tools/make_clouds.py` builds the list of clouds from the table of its paper.
 - [`demo/`](demo) builds two scenes from real data. Sources and licences are in [`demo/SOURCES.md`](demo/SOURCES.md).
 
 ## Related tools
@@ -177,6 +220,11 @@ These were compared by their pages, papers and code. They were not run, and no c
 If you publish something made with Gaia data, credit it as ESA/Gaia/DPAC, and use ESA's acknowledgement:
 
 > This work has made use of data from the European Space Agency (ESA) mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis Consortium (DPAC, https://www.cosmos.esa.int/web/gaia/dpac/consortium). Funding for the DPAC has been provided by national institutions, in particular the institutions participating in the Gaia Multilateral Agreement.
+
+## Credit for the dust map and the cloud list
+
+- 3D dust map: [Edenhofer et al. (2024)](https://arxiv.org/abs/2308.01295), [data on Zenodo](https://doi.org/10.5281/zenodo.10658339), CC BY 4.0. Credit the authors if you publish an image made with it.
+- Cloud positions and distances: [Zucker et al. (2020)](https://arxiv.org/abs/2001.00591), table A.1. The box sizes are our choice.
 
 ## Licence
 

@@ -29,7 +29,9 @@ MAX_ALPHA = 0.9999
 # loses the part BLENDER_CUTOFF / a of its light. Adding the cutoff gives back exactly that.
 # Measured in 5.3.1; tests/blender/run_in_blender.py checks it.
 BLENDER_CUTOFF = 0.01
-SPREAD = 0.25           # largest offset, in cells
+SPREAD = 0.5            # largest offset, in cells: less leaves visible lines between faint splats
+LEVEL_NOTE = ("Splats level off where the volume keeps getting brighter: "
+              "they show 1 - exp(-light) instead of the light itself.")
 SINGLE, VALUE, SPECTRAL = "SINGLE", "VALUE", "SPECTRAL"
 
 
@@ -39,6 +41,8 @@ class Splats:
     values: np.ndarray      # (n,) float32, mean stored value of the cell, 0 to 1
     cell: tuple             # size of a cell in Blender units
     report: dict
+    channels: np.ndarray = None     # (elements, n) float32: the parts that add up to values, or None
+    regular: bool = True            # on a grid, so spread() is needed
 
     @property
     def sigma(self):
@@ -129,9 +133,28 @@ def _threshold(values, keep):
     return v[min(n, len(v)) - 1], min(n, len(v))
 
 
+def mix(channels, strengths, element_colours, contrast=1.0):
+    """``(light, linear RGB)`` of splats that hold several elements. The light still needs the depth factor.
+
+    contrast 1 mixes the colours by the light of each element. More favours the strongest element, for
+    the colour only.
+    """
+    parts = np.asarray(channels, np.float64) * np.asarray(strengths, np.float64)[:, None]
+    light = parts.sum(0)
+    share = (parts / np.where(light > 0, light, 1))**contrast
+    share /= np.where(light > 0, share.sum(0), 1)
+    return light, np.where(light > 0, share, 0).T @ np.asarray(element_colours, np.float64)[:, :3]
+
+
 def from_values(values, voxel, origin, budget=DEFAULT_BUDGET, keep=KEEP, progress=lambda *_: None,
                 cancelled=lambda: False):
-    """The finest round splats that stay within the budget and keep the light."""
+    """The finest round splats that stay within the budget and keep the light.
+
+    values: [x, y, z], or [element, x, y, z]. The sum of the elements decides which cells are kept.
+    """
+    elements = values if values.ndim == 4 else None
+    if elements is not None:
+        values = elements.sum(0, dtype=np.float32)
     if budget < 1:
         raise AlmagestError("The splat budget must be at least 1.")
     step, tries = min(voxel), 0
@@ -165,6 +188,8 @@ def from_values(values, voxel, origin, budget=DEFAULT_BUDGET, keep=KEEP, progres
     if cells["total"] != count + cells["too faint, left out"] + cells["empty"]:
         raise AlmagestError("Internal error: the splat cells do not add up.")
     result = Splats(positions, chosen, cell, {})
+    if elements is not None:
+        result.channels = np.stack([_cut(_reduce(e, blocks), cuts)[kept] for e in elements])
     result.report = {"cells": cells, "cell_size": list(cell), "sigma": result.sigma, "light_kept": light / total,
                      "budget": budget}
     return result
@@ -174,8 +199,7 @@ def from_cube(cube, budget=DEFAULT_BUDGET, progress=lambda *_: None, cancelled=l
     """Splats of an imported cube. Their numbers are added to the cube's report."""
     result = from_values(cube.values, cube.grid.voxel_size, cube.grid.origin, budget, KEEP, progress, cancelled)
     cube.report["splats"] = result.report
-    cube.report["notes"].append("Splats level off where the volume keeps getting brighter: "
-                                "they show 1 - exp(-light) instead of the light itself.")
+    cube.report["notes"].append(LEVEL_NOTE)
     cube.report["notes"].append(f"Every splat is moved by up to {SPREAD:g} of a cell in a fixed pattern, "
                                 "so that no light is lost when the grid is seen straight on.")
     return result

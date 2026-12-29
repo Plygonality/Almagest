@@ -194,7 +194,7 @@ def slab_planes(hdu_info, tile_planes=1, slab_bytes=SLAB_BYTES):
 
 @contextlib.contextmanager
 def open_cube(path, hdu_info, planes=None):
-    """Yield ``(header, hdul, slabs)``; slabs() gives ``(first_plane, array[z, y, x])``.
+    """Yield ``(header, hdul, slabs)``; slabs(start, stop) gives ``(first_plane, array[z, y, x])``.
 
     astropy applies BSCALE and BZERO and turns BLANK into NaN.
     """
@@ -211,10 +211,10 @@ def open_cube(path, hdu_info, planes=None):
         count = planes or slab_planes(hdu_info, tile_planes)
         nx, ny, nz = hdu_info.volume_shape
 
-        def slabs():
-            for z in range(0, nz, count):
+        def slabs(start=0, stop=nz):
+            for z in range(start, stop, count):
                 index = [0] * len(hdu_info.shape)           # FITS order; 0 on the dropped axis
-                for axis, part in zip(hdu_info.keep, (slice(None), slice(None), slice(z, min(z + count, nz)))):
+                for axis, part in zip(hdu_info.keep, (slice(None), slice(None), slice(z, min(z + count, stop)))):
                     index[axis] = part
                 try:
                     with warnings.catch_warnings():
@@ -223,7 +223,7 @@ def open_cube(path, hdu_info, planes=None):
                 except (OSError, ValueError, TypeError, RuntimeError) as e:
                     raise AlmagestError(f"The image data is damaged: {e}") from e
                 # astropy may keep the length-1 axis of a 4D image. Removing it moves no voxel.
-                planes_read = min(count, nz - z)
+                planes_read = min(count, stop - z)
                 if data.size != planes_read * ny * nx:
                     raise AlmagestError("The image data is damaged: a part is missing.")
                 yield z, data.reshape(planes_read, ny, nx)
