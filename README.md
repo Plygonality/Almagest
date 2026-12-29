@@ -133,6 +133,14 @@ This runs the core tests, builds and validates both zips into `build/`, and test
 - `python tools/benchmark.py PATH_TO_BLENDER` measures the table above.
 - [`demo/`](demo) builds two scenes from real data. Sources and licences are in [`demo/SOURCES.md`](demo/SOURCES.md).
 
+## Related tools
+
+These were compared by their pages, papers and code. They were not run, and no code was copied from them.
+
+- [FRELLED](https://arxiv.org/abs/2501.02919) by Rhys Taylor opens FITS cubes in Blender to find and measure sources. The 2025 paper describes version 5.0, for Blender 2.79. If you want to analyse a cube rather than render it, use FRELLED.
+- [Astronomical](https://github.com/bjoernbethge/astronomical) by bjoernbethge loads star catalogues into Blender.
+- [Gaia Sky](https://github.com/vga101/gaiasky) is a separate program for exploring Gaia catalogues in real time.
+
 ## Gaia credit and licence
 
 **Gaia data are licensed [CC BY-NC 3.0 IGO](https://www.cosmos.esa.int/web/gaia-users/license): non-commercial use, with credit.** ESA asks you to [request permission first](https://www.cosmos.esa.int/web/esdc/terms-and-conditions) for any use that directly or indirectly earns money. This applies to what you make with the data, not to Almagest itself.
