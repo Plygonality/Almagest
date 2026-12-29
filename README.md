@@ -3,6 +3,7 @@
 ![Almagest: the Crab Nebula as Gaussian splats, 416,573 measured points in chosen colours](docs/images/almagest-1.1-banner.jpg)
 
 Image: Crab Nebula, data from Martin et al. (2021). [Sources of the images](docs/images/SOURCES.md).
+
 Import Gaia star catalogues and FITS data cubes into Blender with scientifically correct positions, colour and brightness.
 
 The name comes from the *Almagest*, Ptolemy's 2nd-century treatise on astronomy, which contains a catalogue of about a thousand stars.
