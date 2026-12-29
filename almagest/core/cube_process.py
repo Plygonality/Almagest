@@ -307,14 +307,27 @@ def facts(r):
     if spectral and spectral["first"] is not None:
         rows.append((f"{spectral['axis']} axis", f"{spectral['name'] or 'spectral'}, {spectral['first']:g} to "
                                                  f"{spectral['last']:g} {spectral['unit']}".rstrip()))
+    if "splats" in r:
+        s = r["splats"]
+        rows += [("Gaussian splats", f"{s['cells']['splats']:,}, calculated from the values"),
+                 ("Splat cell", ", ".join(f"{c:g}" for c in s["cell_size"]) + " Blender units"),
+                 ("Splat size (sigma)", f"{s['sigma']:g} Blender units"),
+                 ("Light kept", f"{s['light_kept']:.1%} of the volume's")]
+    return rows
+
+
+def count_sections(r):
+    """``[(title, {label: count})]`` for the report."""
+    rows = [("Source voxels", {**r["source_voxels"], **r["invalid"]}), ("Volume voxels", r["output_voxels"])]
+    if "splats" in r:
+        rows.append(("Splat cells", r["splats"]["cells"]))
     return rows
 
 
 def to_text(r):
     lines = ["ALMAGEST CUBE IMPORT REPORT", "=" * 27, ""]
     lines += [f"{label + ':':<24}{value}" for label, value in facts(r)]
-    for title, counts in (("Source voxels", {**r["source_voxels"], **r["invalid"]}),
-                          ("Volume voxels", r["output_voxels"])):
+    for title, counts in count_sections(r):
         lines += ["", title] + [f"  {n:>16,}  {label}" for label, n in counts.items()]
     for title, texts in (("Notes", r["notes"]), ("Warnings", r["warnings"])):
         if texts:

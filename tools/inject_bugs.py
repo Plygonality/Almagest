@@ -1,4 +1,4 @@
-"""Prove that the tests work: put four known bugs into copies of the code.
+"""Prove that the tests work: put five known bugs into copies of the code.
 
     python tools/inject_bugs.py PATH_TO_BLENDER
 
@@ -23,6 +23,8 @@ BUGS = {
         "        return np.ascontiguousarray(self.out.transpose(2, 1, 0))\n"),
     "inverse-square falloff applied twice": (
         "blender/nodes_stars.py", "pick(6, seen, luminosity)", "pick(6, seen, seen)"),
+    "splat light not matched to the cell": (
+        "core/splats.py", "/ (2 * np.pi * self.sigma**2)", "/ (np.pi * self.sigma**2)"),
     "source_id stored as float": (
         "core/source_id.py", "ids.astype(np.int64).view(np.uint64)",
         "ids.astype(np.float64).astype(np.int64).view(np.uint64)"),

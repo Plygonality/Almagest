@@ -4,7 +4,7 @@ import os
 
 import bpy
 
-from . import nodes_stars, volume
+from . import nodes_stars, splat, volume
 
 
 class _Panel:
@@ -89,7 +89,7 @@ class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
     @classmethod
     def poll(cls, context):
         obj = context.object
-        return obj and obj.type == "VOLUME" and obj.get("alm_type") == "cube"
+        return obj and (obj.type, obj.get("alm_type")) in (("VOLUME", "cube"), ("POINTCLOUD", splat.TYPE))
 
     def draw(self, context):
         layout, obj = self.layout, context.object
@@ -103,7 +103,13 @@ class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
         col.label(text=f"Stretch: {r['stretch'].lower()}")
         if r["sky"]:
             col.label(text=f"{r['sky']['east_name']} increases to {r['sky']['east_towards']}")
+        if "splats" in r:
+            col.label(text=f"{r['splats']['cells']['splats']:,} splats, {r['splats']['light_kept']:.1%} of the light")
         layout.operator("almagest.show_report", icon="TEXT")
+        layout.operator("almagest.export_splats", icon="EXPORT")
+        if "splats" in r:
+            self.draw_splats(context, r)
+            return
         material = obj.active_material
         nodes = material.node_tree.nodes if material and material.node_tree else {}
         layout.use_property_split = True
@@ -117,6 +123,32 @@ class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
             layout.label(text="The VDB file is missing.", icon="ERROR")
         elif not obj.data.filepath.startswith("//" + volume.CACHE):
             layout.operator("almagest.collect_vdb", icon="FILE_FOLDER")
+
+    def draw_splats(self, context, r):
+        layout, settings = self.layout, context.object.almagest_splats
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.prop(settings, "strength")
+        layout.prop(settings, "color_by")
+        if settings.color_by == "SINGLE":
+            layout.prop(settings, "color")
+        else:
+            first, last = "Faint", "Bright"
+            if settings.color_by == "SPECTRAL":
+                spectral = r["spectral"]
+                if not spectral or spectral["first"] is None:
+                    layout.label(text="This cube has no spectral axis.", icon="ERROR")
+                    return
+                first, last = (f"{spectral[end]:.4g} {spectral['unit']}" for end in ("first", "last"))
+            col = layout.column(align=True)
+            col.prop(settings, "low", text=first)
+            col.prop(settings, "middle", text="Middle")
+            col.prop(settings, "high", text=last)
+        camera = context.scene.camera
+        if camera and camera.type == "CAMERA" and camera.data.type == "ORTHO":
+            box = layout.box().column(align=True)
+            box.label(text="Cycles can show splats black when an", icon="ERROR")
+            box.label(text="orthographic camera looks exactly along an axis.")
 
 
 _classes = (ALMAGEST_PT_gaia, ALMAGEST_PT_query, ALMAGEST_PT_stars, ALMAGEST_PT_cubes, ALMAGEST_PT_cube)

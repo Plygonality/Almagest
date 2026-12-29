@@ -615,6 +615,174 @@ def test_failed_cube_imports_leave_nothing():
     assert not folder.exists() and (blocks(), vdb_files()) == before, (blocks(), vdb_files())
 
 
+def splat_support():
+    return "type" in bpy.types.PointCloud.bl_rna.properties
+
+
+def gas_cube(name="gas.fits"):
+    """A synthetic spectral cube with long voxels: two blobs at different velocities."""
+    from astropy.io import fits
+    z, y, x = np.mgrid[-1:1:12j, -1:1:40j, -1:1:40j]
+    data = np.exp(-((x + .4)**2 + y**2 + (z + .4)**2) / .06) + np.exp(-((x - .4)**2 + y**2 + (z - .4)**2) / .06)
+    hdu = fits.PrimaryHDU(data.astype("f4"))
+    hdu.header.update({k: v.strip("'") if isinstance(v, str) else v for k, v in PPV})
+    hdu.writeto(TMP / name, output_verify="silentfix", overwrite=True)
+    return TMP / name
+
+
+def read_ply(path):
+    head, body = Path(path).read_bytes().split(b"end_header\n")
+    names = [line.split()[-1] for line in head.decode("ascii").splitlines() if line.startswith("property float")]
+    return np.frombuffer(body, [(n, "<f4") for n in names])
+
+
+def splat_light(obj, view, size=48):
+    """Mean of 1 - exp(-light), the same for a volume and for splats."""
+    cam = bpy.context.scene.camera
+    from mathutils import Vector
+    view = Vector(view).normalized()
+    cam.location, cam.rotation_euler = view * 12, view.to_track_quat("Z", "Y").to_euler()
+    flux(size)
+    image = bpy.data.images.load(bpy.context.scene.render.filepath, check_existing=False)
+    pixels = np.empty(len(image.pixels), np.float32)
+    image.pixels.foreach_get(pixels)
+    bpy.data.images.remove(image)
+    light = pixels.reshape(-1, 4)[:, :3].astype("f8")
+    return (-np.expm1(-light) if obj.type == "VOLUME" else light).mean(0)
+
+
+def test_splats_need_a_blender_that_has_them():
+    before = blocks(), vdb_files()
+    if splat_support():
+        obj = import_cube(gas_cube(), output="SPLATS", depth=2.0)
+        assert obj.type == "POINTCLOUD" and obj.data.type == "GAUSSIAN_SPLAT" and vdb_files() == before[1]
+        report = json.loads(obj["alm_report"])["splats"]
+        assert report["cells"]["splats"] == len(obj.data.points) and report["light_kept"] >= 0.99
+        assert "Splat cells" in bpy.data.texts[f"Almagest Report {obj.name}"].as_string()
+        out = TMP / "splat_report.txt"
+        assert bpy.ops.almagest.save_report(filepath=str(out)) == {"FINISHED"} and "Light kept" in out.read_text()
+    else:
+        assert "need Blender 5.3" in cube_fails(gas_cube(), output="SPLATS", depth=2.0)
+        assert (blocks(), vdb_files()) == before
+
+
+def test_splats_give_the_light_of_the_volume_from_every_side():
+    if not splat_support():
+        return print("    skipped: this Blender has no splats")
+    path, views = gas_cube(), ((0.02, 0.01, 1), (1, 0.02, 0.01), (1, -0.6, 0.5))
+    light = {}
+    for output in ("VOLUME", "SPLATS"):
+        reset()
+        obj = import_cube(path, output=output, depth=2.0)
+        if output == "VOLUME":
+            obj.active_material.node_tree.nodes["Strength"].inputs[1].default_value = 2.0
+        else:
+            obj.almagest_splats.strength = 2.0
+        add_camera(12.0)
+        light[output] = [splat_light(obj, v)[0] for v in views]
+    ratios = np.divide(light["SPLATS"], light["VOLUME"])
+    print("    splats / volume:", ratios.round(3))
+    assert np.allclose(ratios, 1, atol=0.04), ratios
+
+
+def test_splat_colours_follow_the_settings_and_survive_saving():
+    if not splat_support():
+        return print("    skipped: this Blender has no splats")
+    obj = import_cube(gas_cube(), output="SPLATS", depth=2.0)
+    settings = obj.almagest_splats
+    settings.color, settings.low, settings.middle, settings.high = (0, 1, 0), (0, 0, 1), (1, 1, 1), (1, 0, 0)
+    settings.color_by = "SPECTRAL"
+    settings.strength = 1.5
+    base = read(obj.data, "radiance:base", 4, field="vector")
+    z = read(obj.data, "position", 3, field="vector")[:, 2]
+    rgb = base[:, :3] * 0.28209479 + 0.5
+    assert rgb[z.argmin(), 2] > 0.9 > rgb[z.argmin(), 0] and rgb[z.argmax(), 0] > 0.9 > rgb[z.argmax(), 2]
+    assert json.loads(obj["alm_report"])["spectral"]["axis"] == "Z"
+    settings.color_by = "SINGLE"
+    assert np.allclose(read(obj.data, "radiance:base", 4, field="vector")[:, :3] * 0.28209479 + 0.5, (0, 1, 0), atol=1e-5)
+    settings.color_by = "SPECTRAL"
+    file, name = str(TMP / "splats.blend"), obj.name
+    bpy.ops.wm.save_as_mainfile(filepath=file)
+    reset()
+    bpy.ops.wm.open_mainfile(filepath=file)
+    obj = bpy.data.objects[name]
+    assert obj.almagest_splats.color_by == "SPECTRAL" and obj.data.type == "GAUSSIAN_SPLAT"
+    assert np.array_equal(read(obj.data, "radiance:base", 4, field="vector"), base)
+
+
+def test_every_colour_mode_works_without_a_spectral_axis():
+    if not splat_support():
+        return print("    skipped: this Blender has no splats")
+    bpy.context.scene.render.engine = "CYCLES"
+    obj = import_cube(noise_cube(), output="SPLATS")
+    for mode in ("SPECTRAL", "VALUE", "SINGLE"):
+        obj.almagest_splats.color_by = mode
+        obj.almagest_splats.strength += 0.5             # an error in the update would leave the old values
+        opacity = read(obj.data, "radiance:base", 4, field="vector")[:, 3]
+        splats = mod("core.splats")
+        expected = splats.alpha(read(obj.data, "alm_value", 1), obj["alm_depth_factor"], obj.almagest_splats.strength)
+        assert np.allclose(opacity, np.minimum(expected.ravel() + splats.BLENDER_CUTOFF, splats.MAX_ALPHA), atol=1e-6)
+
+
+def test_splat_brightness_correction_is_only_for_cycles():
+    if not splat_support():
+        return print("    skipped: this Blender has no splats")
+    def opacity(obj):
+        return read(obj.data, "radiance:base", 4, field="vector")[:, 3]
+
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE"
+    obj = import_cube(noise_cube(), output="SPLATS")
+    add_camera(12.0)
+    plain = opacity(obj)
+    expected = mod("core.splats").alpha(read(obj.data, "alm_value"), obj["alm_depth_factor"], 1.0)
+    assert np.allclose(plain, expected, atol=1e-6)
+    flux(16)                                            # made for EEVEE, rendered in Cycles
+    assert np.allclose(opacity(obj) - plain, mod("core.splats").BLENDER_CUTOFF, atol=1e-6)
+    scene.render.engine = "BLENDER_EEVEE"
+    mod("blender.splat").follow_engine(scene)
+    assert np.allclose(opacity(obj), plain, atol=1e-6)
+
+
+def test_volumes_and_splats_export_the_same_ply():
+    volume = import_cube(gas_cube(), depth=2.0)
+    volume.active_material.node_tree.nodes["Strength"].inputs[1].default_value = 2.0
+    assert bpy.ops.almagest.export_splats(filepath=str(TMP / "volume.ply")) == {"FINISHED"}
+    first = read_ply(TMP / "volume.ply")
+    assert len(first) and not (TMP / "volume.ply.part").exists()
+    if not splat_support():
+        return
+    made = import_cube(gas_cube(), output="SPLATS", depth=2.0)
+    made.almagest_splats.strength = 2.0
+    assert bpy.ops.almagest.export_splats(filepath=str(TMP / "splats.ply")) == {"FINISHED"}
+    second = read_ply(TMP / "splats.ply")
+    for field in first.dtype.names:
+        assert np.allclose(first[field], second[field], atol=1e-4), field
+    before = set(bpy.data.objects)
+    assert bpy.ops.wm.ply_import(filepath=str(TMP / "splats.ply")) == {"FINISHED"}
+    obj = (set(bpy.data.objects) - before).pop()
+    assert obj.data.type == "GAUSSIAN_SPLAT" and len(obj.data.points) == len(second)
+
+
+def test_failed_splats_leave_nothing():
+    if not splat_support():
+        return print("    skipped: this Blender has no splats")
+    before = blocks(), vdb_files()
+    splat = mod("blender.splat")
+    original = splat._refresh
+
+    def broken(obj):
+        original(obj)
+        raise RuntimeError("injected failure")
+
+    splat._refresh = broken
+    try:
+        assert "injected failure" in cube_fails(gas_cube(), output="SPLATS", depth=2.0)
+    finally:
+        splat._refresh = original
+    assert (blocks(), vdb_files()) == before
+
+
 def test_cancelled_vdb_writing_leaves_no_file():
     cp, vdb, core = mod("core.cube_process"), mod("blender.vdb"), mod("core")
     cube = cp.import_cube(str(noise_cube()))

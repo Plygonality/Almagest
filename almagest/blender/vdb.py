@@ -40,6 +40,21 @@ def make_grid(cube):
     return grid
 
 
+def read(path):
+    """``(values, voxel size, origin)`` of a file that write() made."""
+    import openvdb
+    try:
+        grid = openvdb.read(path, GRID)
+    except Exception as e:
+        raise AlmagestError(f"Cannot read the VDB file {path}: {e}") from e
+    r = json.loads(grid["alm_report"])
+    values = np.zeros(r["shape"], np.float32)
+    grid.copyToArray(values)
+    origin = grid.transform.indexToWorld((0, 0, 0))
+    corner = grid.transform.indexToWorld((1, 1, 1))
+    return values, tuple(b - a for a, b in zip(origin, corner)), tuple(origin)
+
+
 def write(cube, folder, stem, cancelled=lambda: False):
     """Write a new file and return its path. A failure leaves no file behind."""
     import openvdb

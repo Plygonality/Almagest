@@ -11,7 +11,7 @@ from bpy_extras.io_utils import ExportHelper
 from ..core import cube_process, report
 
 # How to write each kind of report.
-_FORMATS = {"gaia": report, "cube": cube_process}
+_FORMATS = {"gaia": report, "cube": cube_process, "cube_splats": cube_process}
 
 
 def _active_report(context):
@@ -56,8 +56,8 @@ class ALMAGEST_OT_show_report(bpy.types.Operator):
                 split = col.split(factor=0.3)
                 split.label(text=label)
                 split.label(text=value)
-            counts("Source voxels", {**r["source_voxels"], **r["invalid"]})
-            counts("Volume voxels", r["output_voxels"])
+            for title, items in cube_process.count_sections(r):
+                counts(title, items)
             col = layout.column(align=True)
             for note in r["notes"]:
                 for i, line in enumerate(textwrap.wrap(note, 85)):

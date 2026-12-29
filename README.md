@@ -6,13 +6,13 @@ The name comes from the *Almagest*, Ptolemy's 2nd-century treatise on astronomy,
 Almagest is an independent project. It is not made, endorsed or supported by ESA, the Gaia mission or DPAC.
 
 - **Gaia catalogues** become native point clouds, with every value stored as an attribute.
-- **FITS cubes** become OpenVDB volumes whose values can be traced back to the original unit.
+- **FITS cubes** become OpenVDB volumes, or Gaussian splats in Blender 5.3, whose values can be traced back to the original unit.
 - **Every import has a report** of what was read, left out and assumed. The totals must add up, or the import fails.
 - **No network access, no telemetry.**
 
 ## Requirements
 
-Blender 5.2 LTS, on Windows x64 or Linux x64. Tested on Linux only. The Windows zip is built and validated, but not yet tested on Windows.
+Blender 5.2 LTS or 5.3, on Windows x64 or Linux x64. Gaussian splats need 5.3; Blender 5.2 can only export them. Tested on Linux only. The Windows zip is built and validated, but not yet tested on Windows.
 
 ## Install
 
@@ -44,7 +44,23 @@ If far stars are missing, raise the clip end of the camera and the viewport. The
 1. File > Import > **FITS Cube (Almagest)**. `.fits`, `.fits.gz` and tile-compressed files work.
 2. Choose the image if the file has several. It must have three axes, or four with one of length 1.
 3. If an axis is spectral, set its **Depth**. The file cannot know this: velocity is not distance.
-4. Import, then set **Strength** and **Color** in the sidebar.
+4. Choose **Volume** or **Gaussian Splats** (Blender 5.3).
+5. Import, then set **Strength** and **Color** in the sidebar.
+
+### Volume or splats
+
+| | Volume | Gaussian splats |
+|---|---|---|
+| Bright parts | Light keeps adding up | Light levels off towards the full colour |
+| Detail | Up to the voxel budget | Up to the splat budget; the faintest cells, with at most 1% of the light, are left out |
+| Colour | One colour, or your own material | One colour, by value, or by velocity |
+| Stored in | A VDB file | The `.blend` file |
+
+The splats are calculated directly from the values. Nothing is trained or invented, and the report says how much of the light was kept. Colours by value or velocity are a way to show the data, not what the eye would see. By velocity, red is the end that moves away.
+
+**Export Splats (.ply)** saves a volume or splat object for other programs and web viewers, also in Blender 5.2.
+
+### Files
 
 The volume is stored as a VDB file in `almagest_cache` beside your `.blend` file. If the scene is not saved yet, it goes to the folder shown in the dialog, which you can change there and in the preferences. **Copy VDB to Project** brings it along later. Undo removes the object but leaves the VDB file on disk.
 
@@ -78,6 +94,8 @@ With *low* and *high* the values at the two percentiles, and x = (value − low)
 | Log | ln(1000 x + 1) / ln(1001) |
 | Asinh | asinh(10 x) / asinh(10) |
 
+Splats are round, with σ = 0.6 of the size of a nearly cubic cell of volume V. A splat with mean stored value v gets opacity 1 − exp(−v · strength · V / 2πσ²). Overlapping splats then show 1 − exp(−τ), where τ is the light the volume emits along the same line.
+
 NAXIS1, NAXIS2 and NAXIS3 become X, Y and Z, and nothing is flipped. Normally RA then increases towards −X, and the cube looks as it does on the sky when seen from +Z. The report states both.
 
 ## Stored data
@@ -102,7 +120,10 @@ NAXIS1, NAXIS2 and NAXIS3 become X, Y and Z, and nothing is flipped. Normally RA
 - A spectral cube is not a 3D shape. Its depth is your choice.
 - Channels are drawn evenly spaced, even if their velocities or wavelengths are not. The report says so when that happens.
 - The sky is treated as flat with the pixel scale of the central pixel, which is inexact for very wide fields.
-- Clipped values cannot be recovered from the volume.
+- Clipped values cannot be recovered from the volume or the splats.
+- Splats: Cycles cuts off faint splats, so Almagest raises their opacity by 0.01 when the scene uses Cycles. In the tests, splats gave 97 to 99% of the expected light. EEVEE was within about 2% on one cube, measured without a graphics card.
+- Splats: an orthographic camera that looks exactly along an axis can show nothing in Cycles 5.3.1. Turn it slightly. The sidebar warns when the camera is orthographic.
+- Splats: each one is moved by up to a quarter of a cell, in a fixed pattern. Without this, EEVEE loses light when it looks straight at the grid.
 - The dialog of a very large `.fits.gz` opens slowly, because the headers must be decompressed first.
 
 ## Performance
@@ -118,6 +139,14 @@ Synthetic data, full import in Blender 5.2.6, headless, on a Linux cloud machine
 | 256³ cube | 1.1 s | 344 MB |
 | 512³ cube, full resolution | 9.3 s | 2,096 MB |
 
+The same cube as volume and as splats: NGC 2403 (800 × 800 × 60), Cycles on the processor, 500 × 500 pixels, 64 samples, Blender 5.3.1. Not measured on a graphics card.
+
+| | Render time | Peak memory |
+|---|---|---|
+| Volume | 9.3 to 10.6 s | 710 to 740 MB |
+| 355,289 splats | 4.2 to 5.3 s | 411 to 432 MB |
+| 1,291,580 splats | 5.1 to 6.6 s | 656 to 682 MB |
+
 ## Build and test
 
 You need Python 3.13 and Blender 5.2. The first run downloads the pinned wheels from PyPI.
@@ -129,7 +158,7 @@ python run_tests.py PATH_TO_BLENDER
 
 This runs the core tests, builds and validates both zips into `build/`, and tests the installed zip in a temporary Blender profile. Add `--ui` to also drive the real interface.
 
-- `python tools/inject_bugs.py PATH_TO_BLENDER` proves that four known bugs make tests fail.
+- `python tools/inject_bugs.py PATH_TO_BLENDER` proves that five known bugs make tests fail.
 - `python tools/benchmark.py PATH_TO_BLENDER` measures the table above.
 - [`demo/`](demo) builds two scenes from real data. Sources and licences are in [`demo/SOURCES.md`](demo/SOURCES.md).
 

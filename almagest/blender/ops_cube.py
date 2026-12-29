@@ -8,8 +8,8 @@ import bpy
 from bpy.props import EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
 
-from ..core import AlmagestError, cube_io, cube_process, cube_wcs
-from . import vdb, volume
+from ..core import AlmagestError, cube_io, cube_process, cube_wcs, splats
+from . import splat, vdb, volume
 from .jobs import JobOperator
 
 _dialog = {"info": None, "items": [], "key": None, "preview": None}    # the file shown in the dialog
@@ -41,7 +41,7 @@ class ALMAGEST_AP_preferences(bpy.types.AddonPreferences):
 class ALMAGEST_OT_open_cube(bpy.types.Operator, ImportHelper):
     bl_idname = "almagest.open_cube"
     bl_label = "Import FITS Cube"
-    bl_description = "Import a 3D image from a FITS file as a volume"
+    bl_description = "Import a 3D image from a FITS file as a volume or as Gaussian splats"
 
     filter_glob: StringProperty(default="*.fits;*.fit;*.fts;*.gz;*.fz", options={"HIDDEN"})
 
@@ -53,7 +53,7 @@ class ALMAGEST_OT_open_cube(bpy.types.Operator, ImportHelper):
 class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
     bl_idname = "almagest.import_cube"
     bl_label = "Import FITS Cube"
-    bl_description = "Import a FITS cube as a volume"
+    bl_description = "Import a FITS cube as a volume or as Gaussian splats"
     # Not REGISTER: each change in Adjust Last Operation would write another VDB file.
     bl_options = {"UNDO"}
 
@@ -61,6 +61,12 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
     hdu: IntProperty(name="HDU", default=-1, min=-1, options={"SKIP_SAVE"},
                      description="Index of the image in the file. -1: the only cube")
     hdu_item: EnumProperty(name="Image", items=_hdu_items, options={"SKIP_SAVE"})
+    output: EnumProperty(name="Create", items=[
+        ("VOLUME", "Volume", "An OpenVDB volume. Bright parts keep adding up"),
+        ("SPLATS", "Gaussian Splats", "Round splats, calculated from the values. Needs Blender 5.3 or newer")])
+    splat_budget: FloatProperty(
+        name="Splat Budget (millions)", default=splats.DEFAULT_BUDGET / 1e6, min=0.001, soft_max=5, precision=2,
+        description="The most splats to make. More splats show finer detail")
     voxel_budget: FloatProperty(
         name="Voxel Budget (millions)", default=cube_process.DEFAULT_BUDGET / 1e6, min=0.001, soft_max=1000, precision=1,
         description="Larger cubes are reduced by averaging blocks of voxels")
@@ -114,6 +120,10 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
         layout.use_property_decorate = False
         layout.label(text=os.path.basename(self.filepath), icon="FILE")
         layout.prop(self, "hdu_item")
+        layout.row().prop(self, "output", expand=True)
+        as_splats = self.output == "SPLATS"
+        if as_splats and not splat.supported():
+            layout.label(text="Splats need Blender 5.3. Here you can import a volume and export it as .ply.", icon="ERROR")
         hidden = len(_dialog["info"].hdus) - len(_dialog["items"])
         if hidden:
             layout.label(text=f"{hidden} other HDU(s) are not cubes.", icon="INFO")
@@ -125,12 +135,15 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
                                             if max(plan.blocks) > 1 else ", full resolution"))
         # OpenVDB makes its own copy of the result while writing.
         memory = (plan.peak_bytes + plan.result_bytes) / 1e6
-        box.label(text=f"Memory: about {memory:,.0f} MB. VDB file: up to {plan.result_bytes / 1e6:,.0f} MB")
+        box.label(text=f"Memory: about {memory:,.0f} MB" + (
+            "" if as_splats else f". VDB file: up to {plan.result_bytes / 1e6:,.0f} MB"))
         if axes.sky:
             box.label(text=f"{axes.sky['east_name']} increases towards {axes.sky['east_towards']}")
         else:
             box.label(text="No sky coordinates: pixel space")
         layout.prop(self, "voxel_budget")
+        if as_splats:
+            layout.prop(self, "splat_budget")
         col = layout.column(align=True)
         for name in ("stretch", "low_percentile", "high_percentile"):
             col.prop(self, name)
@@ -144,7 +157,8 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
             what = "spectral" if axes.kinds[axes.free_axis] == cube_wcs.SPECTRAL else "of an unknown kind"
             layout.label(text=f"{axis} is {what}, not physical depth. Set its depth yourself.",
                          icon="ERROR" if self.depth <= 0 else "INFO")
-        layout.prop(self, "folder")
+        if not as_splats:
+            layout.prop(self, "folder")
 
     # ------------------------------------------------------------- import
     def _options(self):
@@ -159,8 +173,12 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
             # Ask again with the same settings, instead of losing them with an error.
             bpy.ops.almagest.import_cube(
                 "INVOKE_DEFAULT", filepath=self.filepath, hdu=int(self.hdu_item), folder=self.folder,
-                **{name: getattr(self, name) for name in ("voxel_budget", "stretch", "low_percentile",
-                                                          "high_percentile", "size")})
+                **{name: getattr(self, name) for name in ("output", "splat_budget", "voxel_budget", "stretch",
+                                                          "low_percentile", "high_percentile", "size")})
+            return {"CANCELLED"}
+        as_splats, budget = self.output == "SPLATS", max(1, int(self.splat_budget * 1e6))
+        if as_splats and not splat.supported():
+            self.report({"ERROR"}, "Gaussian splats need Blender 5.3 or newer. Import a volume and export it as .ply")
             return {"CANCELLED"}
         path, options = bpy.path.abspath(self.filepath), self._options()
         folder = os.path.abspath(bpy.path.abspath(self.folder or volume.default_folder()))
@@ -168,6 +186,10 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
 
         def work(progress, cancelled):
             cube = cube_process.import_cube(path, options, lambda stage, f: progress(f, stage), cancelled)
+            if as_splats:
+                made = splats.from_cube(cube, budget, lambda stage, f: progress(f, stage), cancelled)
+                cube.values = None      # no longer needed
+                return cube, made
             progress(1.0, "Writing VDB")
             return cube, vdb.write(cube, folder, f"{stem}_hdu{cube.report['hdu']}", cancelled)
 
@@ -175,6 +197,8 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
 
     def discard(self, result):
         _cube, path = result
+        if not isinstance(path, str):
+            return          # splats write no file
         if os.path.exists(path):
             os.remove(path)
         vdb.remove_empty(os.path.dirname(path))
@@ -184,13 +208,19 @@ class ALMAGEST_OT_import_cube(JobOperator, bpy.types.Operator):
         name = _stem(self.filepath)
         if cube.report["label"].startswith("position-position-velocity"):
             name += " PPV"
+        r = cube.report
+        bad = sum(r["invalid"].values())
+        if not isinstance(path, str):
+            splat.create(context, cube, path, name)
+            self.report({"WARNING"} if r["warnings"] else {"INFO"},
+                        f"Made {len(path.values):,} splats with {r['splats']['light_kept']:.1%} of the light; "
+                        f"{bad:,} invalid source voxels")
+            return {"FINISHED"}
         try:
             volume.create(context, cube, path, name)
         except AlmagestError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
-        r = cube.report
-        bad = sum(r["invalid"].values())
         self.report({"WARNING"} if r["warnings"] else {"INFO"},
                     f"Imported {' x '.join(map(str, r['shape']))} voxels; {bad:,} invalid source voxels. VDB: {path}")
         return {"FINISHED"}

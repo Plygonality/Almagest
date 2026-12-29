@@ -119,6 +119,26 @@ def script():
     yield 0.5
     assert data() == before, "one undo did not remove the cube"
 
+    if "type" not in bpy.types.PointCloud.bl_rna.properties:
+        return                                          # Blender 5.2 has no splats
+    ops.import_cube("INVOKE_DEFAULT", filepath=path, depth=2.0, folder=folder, output="SPLATS")
+    yield 1.5
+    shot("splat_dialog")
+    key("RET")
+    yield 3
+    assert data()[1] == before[1] + 1 and data()[3] == before[3], "the splat import did not finish"
+    key("ESC")
+    yield 0.5
+    obj = bpy.context.object
+    obj.almagest_splats.color_by = "SPECTRAL"
+    for engine, expected in (("CYCLES", "CYCLES"), ("BLENDER_EEVEE", "OTHER")):
+        bpy.context.scene.render.engine = engine
+        yield 0.5
+        assert obj["alm_engine"] == expected, "the splats did not follow the render engine"
+    next(r for r in area.regions if r.type == "UI").active_panel_category = "Almagest"
+    yield 1
+    shot("splat_sidebar")
+
 
 def step():
     try:
