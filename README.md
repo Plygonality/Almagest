@@ -19,7 +19,7 @@ Almagest is an independent project. It is not made, endorsed or supported by ESA
 
 ## Requirements
 
-Blender 5.2 LTS or 5.3, on Windows x64 or Linux x64. Gaussian splats need 5.3; Blender 5.2 can only export them. The automatic tests run on Linux. On Windows, version 1.1 was installed and used by hand with Blender 5.3.1.
+Blender 5.2 LTS or 5.3, on Windows x64, Linux x64 or a Mac with Apple Silicon (M1 or newer). Gaussian splats need 5.3; Blender 5.2 can only export them. The automatic tests run on Linux and on a Mac, in Blender 5.2.6 and 5.3.1. On Windows, version 1.1 was installed and used by hand with Blender 5.3.1. On a Mac, nobody has used it by hand yet.
 
 ## Install
 
@@ -203,7 +203,7 @@ python -m pip install -r tests/requirements.txt
 python run_tests.py PATH_TO_BLENDER
 ```
 
-This runs the core tests, builds and validates both zips into `build/`, and tests the installed zip in a temporary Blender profile. Add `--ui` to also drive the real interface.
+This runs the core tests, builds and validates the three zips into `build/`, and tests the installed zip in a temporary Blender profile. Add `--ui` to also drive the real interface.
 
 - `python tools/inject_bugs.py PATH_TO_BLENDER` proves that eight known bugs make tests fail.
 - `python tools/benchmark.py PATH_TO_BLENDER` measures the table above.
