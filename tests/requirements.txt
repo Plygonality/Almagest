@@ -1,0 +1,6 @@
+numpy==2.3.4
+astropy==8.0.3
+pyerfa==2.0.1.5
+PyYAML==6.0.5
+packaging==25.0
+pytest

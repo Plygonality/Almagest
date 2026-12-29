@@ -1,0 +1,2 @@
+source_id,ra,dec,parallax,parallax_error,tentative_parallax_bias,phot_g_mean_mag,bp_rp,teff,logg,mh,ag,ebpminrp,distance_gspphot,ruwe,ref_epoch,astrometry_origin,ap_origin
+5853498713190525696,217.38888872823364,-62.67575450923386,768.0238494578335,0.010181011,-0.06128897383006901,9.022176,3.8098059,2837.0964,,,5.0E-4,3.0E-4,1.3019,1.0071503,2017.5,all_source_astrometry,ap_xp
