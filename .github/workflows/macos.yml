@@ -2,7 +2,7 @@
 name: macOS
 on:
   push:
-    branches: [main]
+    branches: [main, macos]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,23 +10,26 @@ jobs:
   test:
     runs-on: macos-15
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        blender: ["5.2.6", "5.3.1"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - run: pip install -r tests/requirements.txt
-      - name: Install Blender
+      - name: Install Blender 5.2.6 and 5.3.1
         run: |
-          release=${VERSION%.*}
-          curl -sSfLO "https://download.blender.org/release/Blender$release/blender-$VERSION-macos-arm64.dmg"
-          curl -sSfL "https://download.blender.org/release/Blender$release/blender-$VERSION.sha256" | grep "macos-arm64.dmg" | shasum -a 256 -c -
-          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/blender" "blender-$VERSION-macos-arm64.dmg"
-          cp -R "$RUNNER_TEMP/blender/Blender.app" "$RUNNER_TEMP/Blender.app"
-        env:
-          VERSION: ${{ matrix.blender }}
-      - run: python run_tests.py "$RUNNER_TEMP/Blender.app/Contents/MacOS/Blender"
+          for version in 5.2.6 5.3.1; do
+            address="https://download.blender.org/release/Blender${version%.*}"
+            image="blender-$version-macos-arm64.dmg"
+            curl -sSfLO "$address/$image"
+            curl -sSfL "$address/blender-$version.sha256" | grep "$image" | shasum -a 256 -c -
+            hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/image" "$image"
+            mkdir "$RUNNER_TEMP/$version"
+            cp -R "$RUNNER_TEMP/image/Blender.app" "$RUNNER_TEMP/$version/"
+            hdiutil detach -quiet "$RUNNER_TEMP/image"
+          done
+      - name: Test in Blender 5.2.6
+        run: python run_tests.py "$RUNNER_TEMP/5.2.6/Blender.app/Contents/MacOS/Blender"
+      - name: Test in Blender 5.3.1
+        if: ${{ !cancelled() }}
+        run: python run_tests.py "$RUNNER_TEMP/5.3.1/Blender.app/Contents/MacOS/Blender"
