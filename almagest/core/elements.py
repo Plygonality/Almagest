@@ -388,8 +388,11 @@ def _report(sources, names, options, plan, grid, limits, counts, readings, total
                                 "infinite in the source": reading.infinite}))
         described.append({"name": name, "colour": list(s.element.colour or COLOURS[i]), "strength": 1.0,
                           "limits": [low, high], "unit": s.hdu.unit, "rest": s.element.rest.strip()})
-    notes = list(axes.notes) + notes + [
+    # The axis is velocity now, so what the header says about the spacing no longer applies.
+    notes = [n for n in axes.notes if "evenly spaced" not in n] + notes + [
         "The colours stand for the elements. They are chosen, not what the eye would see."]
+    if spectral and not spectral["even"]:
+        notes.append("The channels are not evenly spaced in velocity, but the volume spaces them evenly.")
     if not options.common_scale and len(sources) > 1:
         notes.append("Each element has its own brightness range, so do not compare amounts between the colours.")
     return {

@@ -110,6 +110,16 @@ def test_two_lines_of_one_wavelength_cube(tmp_path):
     assert abs(peak - v) < 2
 
 
+def test_spacing_note_is_about_velocity(tmp_path):
+    """Channels with a fixed ratio are uneven in wavelength, but even in velocity over a short range."""
+    path = cube(tmp_path / "a.fits", [(83.8, -5.4, 6541, 1, 1)], axis=("WAVE-LOG", "Angstrom", 6540.0, 0.1))
+    r = elements.combine([Element(path, rest="6564.6 Angstrom")], Options(**FULL)).report
+    assert r["spectral"]["even"] and not any("evenly spaced" in n for n in r["notes"])
+    path = cube(tmp_path / "b.fits", [(83.8, -5.4, 5000, 900, 1)], axis=("WAVE", "Angstrom", 3000.0, 150.0))
+    r = elements.combine([Element(path, rest="6564.6 Angstrom")], Options(**FULL)).report
+    assert not r["spectral"]["even"] and any("evenly spaced in velocity" in n for n in r["notes"])
+
+
 def test_common_scale_keeps_the_ratio(tmp_path):
     a = cube(tmp_path / "a.fits", [(83.8, -5.4, 0, 6, 1)])
     b = cube(tmp_path / "b.fits", [(83.8, -5.4, 0, 6, 4)])
