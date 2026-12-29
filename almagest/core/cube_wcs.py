@@ -121,13 +121,13 @@ def _sky(w, centre, keep, volume_axes):
             "as_on_the_sky_from": as_seen_from + AXES[third]}
 
 
-def _spectral(w, shape, centre, keep, axis):
+def _spectral(w, shape, centre, keep, axis, name):
     index = keep[axis]
     n = shape[index]
     pixels = np.repeat(centre[None], n, axis=0)
     pixels[:, index] = np.arange(n)
     values = _world(w, pixels)[:, index]
-    name, unit = w.wcs.ctype[index].strip(), str(w.wcs.cunit[index])
+    unit = str(w.wcs.cunit[index])
     if not np.isfinite(values).all():
         return {"name": name, "unit": unit, "first": None, "last": None, "axis": AXES[axis], "even": None}
     step = np.diff(values)
@@ -153,7 +153,8 @@ def describe(header, shape, keep, hdul=None):
         return _pixel_axes("The WCS in the header is invalid, so pixel space is used"
                            + (f" ({reason[-1]})." if reason else "."))
     kinds = [_kind(w, i) for i in keep]
-    names = tuple(w.wcs.ctype[i].strip() if i < w.naxis else "" for i in keep)
+    # As written in the file: astropy renames old types such as VELO-HEL.
+    names = tuple(str(header.get(f"CTYPE{i + 1}", "")).strip() for i in keep)
     centre = np.zeros(w.naxis)
     for i in keep:
         if i < w.naxis:
@@ -177,7 +178,7 @@ def describe(header, shape, keep, hdul=None):
         sizes[i] = None
         velocity = _is_velocity(names[i], w.wcs.cunit[keep[i]])
         try:
-            spectral = _spectral(w, shape, centre, keep, i)
+            spectral = _spectral(w, shape, centre, keep, i, names[i])
         except Exception as e:
             notes.append(f"The spectral coordinates are invalid ({e}).")
         label = "position-position-velocity"

@@ -3,7 +3,7 @@
 ## proxima_dr4.csv: real data
 
 Proxima Centauri from the Gaia archive (https://gea.esac.esa.int/tap-server/tap/sync), retrieved 2026-12-29.
-Credit: ESA/Gaia/DPAC.
+Credit: ESA/Gaia/DPAC. Licence: CC BY-NC 3.0 IGO, https://www.cosmos.esa.int/web/gaia-users/license
 
 The DR4 `source_id` was looked up, not carried over from DR3:
 

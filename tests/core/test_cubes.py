@@ -320,6 +320,7 @@ def test_galactic_sky_reports_the_ra_direction(tmp_path):
 def test_spectral_axis_needs_a_depth(tmp_path, cards, label, unit):
     axes = axes_of(tmp_path, {**SKY, **cards})
     assert (axes.label, axes.spectral["unit"], axes.free_axis) == (label, unit, 2)
+    assert axes.spectral["name"] == cards["CTYPE3"]
     assert any("not physical depth" in n for n in axes.notes)
     with pytest.raises(AlmagestError, match="Z axis is spectral.*Set its depth"):
         axes_of(tmp_path, {**SKY, **cards}, options=Options())

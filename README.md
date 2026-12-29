@@ -1,2 +1,146 @@
 # Almagest
 Import Gaia star catalogues and FITS data cubes into Blender with scientifically correct positions, colour and brightness.
+
+The name comes from the *Almagest*, Ptolemy's 2nd-century treatise on astronomy, which contains a catalogue of about a thousand stars.
+
+Almagest is an independent project. It is not made, endorsed or supported by ESA, the Gaia mission or DPAC.
+
+- **Gaia catalogues** become native point clouds, with every value stored as an attribute.
+- **FITS cubes** become OpenVDB volumes whose values can be traced back to the original unit.
+- **Every import has a report** of what was read, left out and assumed. The totals must add up, or the import fails.
+- **No network access, no telemetry.**
+
+## Requirements
+
+Blender 5.2 LTS, on Windows x64 or Linux x64. Development and testing happened on Linux.
+
+## Install
+
+1. Build the zip (see [Build and test](#build-and-test)), or use one you were given.
+2. In Blender: Edit > Preferences > Get Extensions > arrow menu > Install from Disk, and choose the zip for your system.
+3. Enable **Almagest**. Everything is in File > Import and in the **Almagest** tab of the 3D viewport sidebar (N).
+
+## Import stars
+
+1. In the Almagest tab, open **Archive Query**, choose a release and limits, and press **Copy ADQL**.
+2. Paste the query in the ADQL form of the [Gaia archive](https://gea.esac.esa.int/archive/) and download the result.
+3. File > Import > **Gaia Catalogue (Almagest)**. CSV, ECSV, VOTable and FITS tables work, also gzipped CSV, ECSV and VOTable.
+4. Check the release and columns in the dialog, then import. Press Esc to cancel.
+
+With the stars selected, the sidebar sets the look:
+
+| Setting | Meaning |
+|---|---|
+| Mode: Screen | Every star has the same size in the image; brightness follows its apparent magnitude at the scene camera. |
+| Mode: Physical Falloff | Every star has the same size in space; distance dims it by itself. Stars smaller than a pixel render noisy. |
+| Exposure | Brightness in stops: +1 is twice as bright. |
+| Star Size, Star Radius | Width in pixels (Screen), or radius in Blender units (Physical). |
+| Magnitude Limit | Hides stars fainter than this G magnitude. Stars without a magnitude stay. |
+
+If far stars are missing, raise the clip end of the camera and the viewport. The sidebar warns about the camera.
+
+## Import a cube
+
+1. File > Import > **FITS Cube (Almagest)**. `.fits`, `.fits.gz` and tile-compressed files work.
+2. Choose the image if the file has several. It must have three axes, or four with one of length 1.
+3. If an axis is spectral, set its **Depth**. The file cannot know this: velocity is not distance.
+4. Import, then set **Strength** and **Color** in the sidebar.
+
+The volume is stored as a VDB file in `almagest_cache` beside your `.blend` file. If the scene is not saved yet, it goes to the folder shown in the dialog, which you can change there and in the preferences. **Copy VDB to Project** brings it along later. Undo removes the object but leaves the VDB file on disk.
+
+Cubes above the voxel budget are reduced by averaging blocks. Values below the low percentile are stored as 0 and above the high one as 1. The report counts them.
+
+## Formulas
+
+### Stars
+
+| Quantity | Formula |
+|---|---|
+| Parallax | ϖ = parallax − tentative_parallax_bias (DR4). DR3 has no such column; you can set a constant instead. |
+| Distance | d = 1000 / ϖ parsec, with ϖ in mas |
+| Default limit | ϖ / parallax_error ≥ 10 |
+| Position (ICRS) | x = d cos δ cos α, y = d cos δ sin α, z = d sin δ; the Sun is the origin |
+| Absolute magnitude | M_G = G + 5 − 5 log₁₀ d − A_G |
+| Luminosity | L = 10^(−0.4 M_G): relative, G band, not bolometric |
+| Emission, Screen | 100 L / D² · 2^exposure, with D the distance to the camera in parsec. Apparent magnitude 0 emits 1 at exposure 0. |
+| Emission, Physical | L · 2^exposure |
+| Colour | Planck spectrum × CIE 1931 2° observer, to linear Rec.709 with luminance 1. Colours outside the gamut are mixed with white. |
+
+The bias is subtracted, [as ESA states](https://www.cosmos.esa.int/web/gaia/dr4-parallax-bias-correction). The temperature comes from the catalogue. Without one, it is estimated from BP−RP with [Mucciarelli, Bellazzini & Massari 2021](https://arxiv.org/abs/2106.03882), inside the valid colour range only. Without either, the star is neutral white.
+
+### Cubes
+
+With *low* and *high* the values at the two percentiles, and x = (value − low) / (high − low), limited to 0 to 1:
+
+| Stretch | Stored value |
+|---|---|
+| Linear | x |
+| Log | ln(1000 x + 1) / ln(1001) |
+| Asinh | asinh(10 x) / asinh(10) |
+
+NAXIS1, NAXIS2 and NAXIS3 become X, Y and Z, and nothing is flipped. Normally RA then increases towards −X, and the cube looks as it does on the sky when seen from +Z. The report states both.
+
+## Stored data
+
+- **Stars, per point:** `alm_color`, `alm_teff`, `alm_g_mag`, `alm_abs_mag`, `alm_luminosity`, `alm_distance` (pc), `alm_parallax_snr`, `alm_ruwe`, `alm_flags`, `alm_distance_method`, `alm_teff_source`, `alm_source_id_high`, `alm_source_id_low`.
+- **`source_id`** needs 64 bits, which Blender attributes do not have. `read_source_ids()` in `almagest/blender/pointcloud.py` joins the two halves exactly. An ID is only unique within one Gaia release.
+- **Objects:** the full report as JSON in the custom property `alm_report`, and as readable text in the Text Editor. The VDB file holds the cube's report too.
+
+## Limitations
+
+**Stars**
+- 1000 / parallax is only a good distance for precise parallaxes. Lowering the S/N limit makes distances less reliable.
+- Stars do not move: proper motion and orbits are ignored. Positions belong to the catalogue's epoch: J2016.0 for DR3, J2017.5 for DR4.
+- Known DR4 issues: about 3 million binaries have no parallax and are counted as excluded; 71,213 sources have wrong temperature and extinction. **Mark Wrong Temperatures** in the query identifies those. See [ESA's list](https://www.cosmos.esa.int/web/gaia/dr4-known-issues).
+- The very brightest stars in the sky can be missing from Gaia.
+- Positions are stored in 32 bits, about 7 digits.
+- In Cycles at default settings, light adds up over at most 9 overlapping stars.
+- EEVEE draws stars at about 64% of the brightness that Cycles gives. Use Cycles when absolute brightness matters.
+- Screen mode depends on the scene camera and shows correct brightness for one camera at a time.
+
+**Cubes**
+- A spectral cube is not a 3D shape. Its depth is your choice.
+- Channels are drawn evenly spaced, even if their velocities or wavelengths are not. The report says so when that happens.
+- The sky is treated as flat with the pixel scale of the central pixel, which is inexact for very wide fields.
+- Clipped values cannot be recovered from the volume.
+- The dialog of a very large `.fits.gz` opens slowly, because the headers must be decompressed first.
+
+## Performance
+
+Synthetic data, full import in Blender 5.2.6, headless, on a Linux cloud machine (4 threads, Xeon 2.3 GHz). Your computer will differ; measure it with `tools/benchmark.py`.
+
+| Input | Time | Added memory |
+|---|---|---|
+| 10,000 stars, CSV | 0.8 s | 118 MB |
+| 100,000 stars, CSV | 0.8 s | 176 MB |
+| 1,000,000 stars, CSV | 5.1 s | 917 MB |
+| 128³ cube | 0.5 s | 77 MB |
+| 256³ cube | 1.1 s | 344 MB |
+| 512³ cube, full resolution | 9.3 s | 2,096 MB |
+
+## Build and test
+
+You need Python 3.13 and Blender 5.2. The first run downloads the pinned wheels from PyPI.
+
+```
+python -m pip install -r tests/requirements.txt
+python run_tests.py PATH_TO_BLENDER
+```
+
+This runs the core tests, builds and validates both zips into `build/`, and tests the installed zip in a temporary Blender profile. Add `--ui` to also drive the real interface.
+
+- `python tools/inject_bugs.py PATH_TO_BLENDER` proves that four known bugs make tests fail.
+- `python tools/benchmark.py PATH_TO_BLENDER` measures the table above.
+- [`demo/`](demo) builds two scenes from real data. Sources and licences are in [`demo/SOURCES.md`](demo/SOURCES.md).
+
+## Gaia credit and licence
+
+**Gaia data are licensed [CC BY-NC 3.0 IGO](https://www.cosmos.esa.int/web/gaia-users/license): non-commercial use, with credit.** ESA asks you to [request permission first](https://www.cosmos.esa.int/web/esdc/terms-and-conditions) for any use that directly or indirectly earns money. This applies to what you make with the data, not to Almagest itself.
+
+If you publish something made with Gaia data, credit it as ESA/Gaia/DPAC, and use ESA's acknowledgement:
+
+> This work has made use of data from the European Space Agency (ESA) mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis Consortium (DPAC, https://www.cosmos.esa.int/web/gaia/dpac/consortium). Funding for the DPAC has been provided by national institutions, in particular the institutions participating in the Gaia Multilateral Agreement.
+
+## Licence
+
+Almagest is GPL-3.0-or-later. The CIE 1931 table comes from [colour-science](https://www.colour-science.org/) (BSD-3-Clause). The zip includes astropy, pyerfa and PyYAML under their own licences. The Gaia data in `demo/` and `tests/fixtures/` are not covered by the GPL, but by the Gaia licence above; they are not part of the zip.
