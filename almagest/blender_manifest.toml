@@ -1,12 +1,12 @@
 schema_version = "1.0.0"
 
 id = "almagest"
-version = "0.1.0"
+version = "1.0.0"
 name = "Almagest"
 tagline = "Import Gaia stars and FITS data cubes with traceable values"
 maintainer = "Emil van Dam"
 type = "add-on"
-website = "https://github.com/Plygonality/almagest"
+website = "https://github.com/Plygonality/Almagest"
 tags = ["Import-Export", "Geometry Nodes", "3D View"]
 blender_version_min = "5.2.0"
 license = ["SPDX:GPL-3.0-or-later"]

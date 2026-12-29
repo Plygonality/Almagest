@@ -12,12 +12,12 @@ Almagest is an independent project. It is not made, endorsed or supported by ESA
 
 ## Requirements
 
-Blender 5.2 LTS, on Windows x64 or Linux x64. Development and testing happened on Linux.
+Blender 5.2 LTS, on Windows x64 or Linux x64. Tested on Linux only. The Windows zip is built and validated, but not yet tested on Windows.
 
 ## Install
 
-1. Build the zip (see [Build and test](#build-and-test)), or use one you were given.
-2. In Blender: Edit > Preferences > Get Extensions > arrow menu > Install from Disk, and choose the zip for your system.
+1. Download the zip for your system from the [releases page](https://github.com/Plygonality/Almagest/releases), or build it yourself (see [Build and test](#build-and-test)).
+2. In Blender: Edit > Preferences > Get Extensions > arrow menu > Install from Disk, and choose the zip.
 3. Enable **Almagest**. Everything is in File > Import and in the **Almagest** tab of the 3D viewport sidebar (N).
 
 ## Import stars
