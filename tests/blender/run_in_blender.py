@@ -98,10 +98,10 @@ def one_star(ra=0.0, plx=1000.0, g=0.0):
     return path
 
 
-def flux(size=96):
-    """Integrated linear flux of a Cycles CPU render, in pixel units."""
+def flux(size=96, engine="CYCLES"):
+    """Integrated linear flux of a render (Cycles on the CPU), in pixel units."""
     s = bpy.context.scene
-    s.render.engine, s.cycles.device, s.cycles.samples = "CYCLES", "CPU", 128
+    s.render.engine, s.cycles.device, s.cycles.samples = engine, "CPU", 128
     s.cycles.use_denoising = s.cycles.use_adaptive_sampling = False
     s.render.resolution_x = s.render.resolution_y = size
     s.render.resolution_percentage = 100
@@ -260,6 +260,39 @@ def test_flux_falls_to_a_quarter_in_screen_mode():
 
 def test_flux_falls_to_a_quarter_in_physical_mode():
     _flux_ratio("Physical Falloff")
+
+
+def _stars_in_line(count, engine="CYCLES", background=0.0):
+    """Flux of `count` stars exactly behind each other, each of apparent magnitude 0."""
+    path = TMP / "line.csv"
+    rows = [f"0,90,{1000 / (10 + i)},0.001,0," for i in range(count)]
+    path.write_text("ra,dec,parallax,parallax_error,phot_g_mean_mag,teff_gspphot\n" + "\n".join(rows) + "\n")
+    obj = import_gaia(path)
+    setting(obj, "Star Size").value = 10.0
+    setting(obj, "Exposure").value = 0.0
+    cam = add_camera(0.0, angle=0.17)       # at the Sun, looking to the north pole
+    cam.rotation_euler = (np.pi, 0, 0)
+    world = bpy.data.worlds.new("World")
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (1, 1, 1, 1)
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = background
+    bpy.context.scene.world = world
+    return flux(engine=engine)[0]
+
+
+def test_star_flux_is_emission_times_area():
+    # Apparent magnitude 0 at Exposure 0 emits 1 over a disc 10 pixels wide.
+    value = _stars_in_line(1)
+    assert np.isclose(value, np.pi * 5**2, rtol=FLUX_TOLERANCE), value
+
+
+def test_overlapping_stars_add_up():
+    value = _stars_in_line(3)
+    assert np.isclose(value, 3 * np.pi * 5**2, rtol=FLUX_TOLERANCE), value
+
+
+def test_stars_never_darken_the_background():
+    value = _stars_in_line(1, background=0.5) - 0.5 * 96 * 96
+    assert np.isclose(value, np.pi * 5**2, rtol=FLUX_TOLERANCE), value
 
 
 def test_five_magnitudes_render_100_times_fainter():

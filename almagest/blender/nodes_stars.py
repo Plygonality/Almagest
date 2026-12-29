@@ -44,12 +44,31 @@ def ensure_material(created):
     strength = tree.nodes.new("ShaderNodeAttribute")
     strength.attribute_name = "alm_emission"
     emission = tree.nodes.new("ShaderNodeEmission")
+    # Light adds up: a star must not hide the stars or the background behind it.
+    # Only the front of the sphere emits, or each star would count twice.
+    facing = tree.nodes.new("ShaderNodeNewGeometry")
+    front = tree.nodes.new("ShaderNodeMath")
+    front.operation = "MULTIPLY_ADD"        # strength * -backfacing + strength
+    negative = tree.nodes.new("ShaderNodeMath")
+    negative.operation = "MULTIPLY"
+    negative.inputs[1].default_value = -1.0
+    clear = tree.nodes.new("ShaderNodeBsdfTransparent")
+    add = tree.nodes.new("ShaderNodeAddShader")
     output = tree.nodes.new("ShaderNodeOutputMaterial")
     tree.links.new(colour.outputs["Color"], emission.inputs["Color"])
-    tree.links.new(strength.outputs["Fac"], emission.inputs["Strength"])
-    tree.links.new(emission.outputs["Emission"], output.inputs["Surface"])
-    for i, node in enumerate((colour, strength, emission, output)):
-        node.location = ((0, 100), (0, -120), (220, 0), (420, 0))[i]
+    tree.links.new(facing.outputs["Backfacing"], negative.inputs[0])
+    tree.links.new(strength.outputs["Fac"], front.inputs[0])
+    tree.links.new(negative.outputs[0], front.inputs[1])
+    tree.links.new(strength.outputs["Fac"], front.inputs[2])
+    tree.links.new(front.outputs[0], emission.inputs["Strength"])
+    tree.links.new(emission.outputs["Emission"], add.inputs[0])
+    tree.links.new(clear.outputs["BSDF"], add.inputs[1])
+    tree.links.new(add.outputs[0], output.inputs["Surface"])
+    for node, place in ((colour, (200, 200)), (strength, (0, -20)), (facing, (-200, -240)), (negative, (0, -240)),
+                        (front, (200, -60)), (emission, (420, 100)), (clear, (420, -60)), (add, (620, 0)),
+                        (output, (800, 0))):
+        node.location = place
+    mat.surface_render_method = "BLENDED"   # EEVEE: true transparency
     # Stars are seen directly. Sampling each as a light would make Cycles build
     # a light tree over every star.
     mat.cycles.emission_sampling = "NONE"
