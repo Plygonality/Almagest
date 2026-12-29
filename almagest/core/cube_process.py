@@ -114,6 +114,12 @@ def make_plan(hdu_info, options, free_axis=None):
     return Plan(shape, hdu_info.source_bytes, blocks, out, 4 * voxels, peak)
 
 
+def preview(hdu_info, options):
+    """Axes and plan from the headers alone, before anything is loaded."""
+    axes = cube_wcs.describe(hdu_info.header, hdu_info.shape, hdu_info.keep)
+    return axes, make_plan(hdu_info, options, axes.free_axis)
+
+
 def make_grid(plan, axes, options):
     if not (np.isfinite(options.size) and options.size > 0):
         raise AlmagestError("The size must be larger than 0.")
@@ -279,9 +285,9 @@ def _size(shape):
     return " x ".join(map(str, shape))
 
 
-def to_text(r):
+def facts(r):
+    """``[(label, text)]`` for the report."""
     unit = f" {r['unit']}" if r["unit"] else ""
-    lines = ["ALMAGEST CUBE IMPORT REPORT", "=" * 27, ""]
     rows = [("File", r["file"]), ("HDU", f"{r['hdu']} {r['hdu_name']}".strip()), ("Type", r["label"]),
             ("Unit", r["unit"] or "not given"), ("FITS axes to X, Y, Z", ", ".join(map(str, r["fits_axes"]))),
             ("Source size", _size(r["source_shape"])), ("Volume size", _size(r["shape"])),
@@ -301,7 +307,12 @@ def to_text(r):
     if spectral and spectral["first"] is not None:
         rows.append((f"{spectral['axis']} axis", f"{spectral['name'] or 'spectral'}, {spectral['first']:g} to "
                                                  f"{spectral['last']:g} {spectral['unit']}".rstrip()))
-    lines += [f"{label + ':':<24}{value}" for label, value in rows]
+    return rows
+
+
+def to_text(r):
+    lines = ["ALMAGEST CUBE IMPORT REPORT", "=" * 27, ""]
+    lines += [f"{label + ':':<24}{value}" for label, value in facts(r)]
     for title, counts in (("Source voxels", {**r["source_voxels"], **r["invalid"]}),
                           ("Volume voxels", r["output_voxels"])):
         lines += ["", title] + [f"  {n:>16,}  {label}" for label, n in counts.items()]

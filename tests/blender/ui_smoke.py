@@ -41,7 +41,21 @@ def key(kind):
 
 
 def data():
-    return sorted(o.name for o in bpy.data.objects), len(bpy.data.pointclouds), len(bpy.data.node_groups)
+    return (sorted(o.name for o in bpy.data.objects), len(bpy.data.pointclouds), len(bpy.data.node_groups),
+            len(bpy.data.volumes))
+
+
+def cube():
+    """A synthetic position-position-velocity cube: a tilted ring."""
+    from astropy.io import fits
+    z, y, x = np.mgrid[-1:1:64j, -1:1:96j, -1:1:96j]
+    data = np.exp(-((np.hypot(x, y * 1.4) - .6)**2 + (z - .7 * x)**2) / .01) + np.random.default_rng(1).normal(0, .02, x.shape)
+    hdu = fits.PrimaryHDU(data.astype("f4"))
+    hdu.header.update(CTYPE1="RA---TAN", CTYPE2="DEC--TAN", CTYPE3="VRAD", CUNIT3="km/s", CRVAL1=80., CRVAL2=10.,
+                      CRPIX1=48.5, CRPIX2=48.5, CDELT1=-.001, CDELT2=.001, CDELT3=.5, BUNIT="K")
+    path = TMP / "synthetic ring.fits"
+    hdu.writeto(path)
+    return str(path)
 
 
 def script():
@@ -75,6 +89,35 @@ def script():
     key("ESC")
     yield 6
     assert data() == before, "cancelling left data behind"
+
+    # Cubes. Without a depth, Import must only open the dialog again.
+    ops, path, folder = bpy.ops.almagest, cube(), str(TMP / "vdb")
+    ops.open_cube("EXEC_DEFAULT", filepath=path)
+    yield 1.5
+    key("RET")
+    yield 1.5
+    shot("cube_dialog")
+    assert data() == before and not Path(folder).exists(), "a cube was imported without a depth"
+    key("ESC")
+    yield 0.5
+    assert data() == before, "closing the dialog left data behind"
+    ops.import_cube("INVOKE_DEFAULT", filepath=path, depth=2.0, folder=folder)
+    yield 1.5
+    key("RET")
+    yield 3
+    assert data()[3] == before[3] + 1, "the cube import did not finish"
+    shot("cube_report")
+    key("ESC")
+    yield 0.5
+    next(r for r in area.regions if r.type == "UI").active_panel_category = "Almagest"
+    if SHOTS:
+        area.spaces[0].shading.type = "RENDERED"
+    yield 3
+    shot("cube_sidebar")
+    area.spaces[0].shading.type = "SOLID"
+    bpy.ops.ed.undo()
+    yield 0.5
+    assert data() == before, "one undo did not remove the cube"
 
 
 def step():

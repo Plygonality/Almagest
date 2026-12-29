@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import json
+import os
 
 import bpy
 
-from . import nodes_stars
+from . import nodes_stars, volume
 
 
 class _Panel:
@@ -75,7 +76,50 @@ class ALMAGEST_PT_stars(_Panel, bpy.types.Panel):
                 box.label(text=f"Its clip end is {camera.data.clip_end:g}; {reach:.4g} shows all.")
 
 
-_classes = (ALMAGEST_PT_gaia, ALMAGEST_PT_query, ALMAGEST_PT_stars)
+class ALMAGEST_PT_cubes(_Panel, bpy.types.Panel):
+    bl_label = "FITS Cubes"
+
+    def draw(self, context):
+        self.layout.operator("almagest.open_cube", icon="IMPORT")
+
+
+class ALMAGEST_PT_cube(_Panel, bpy.types.Panel):
+    bl_label = "Selected Cube"
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return obj and obj.type == "VOLUME" and obj.get("alm_type") == "cube"
+
+    def draw(self, context):
+        layout, obj = self.layout, context.object
+        r = json.loads(obj["alm_report"])
+        unit = r["unit"] or "(no unit)"
+        col = layout.column(align=True)
+        col.label(text=r["label"][0].upper() + r["label"][1:])
+        if r["spectral"]:
+            col.label(text=f"{r['spectral']['axis']} is not physical depth", icon="INFO")
+        col.label(text=f"0 to 1 = {r['limits'][0]:g} to {r['limits'][1]:g} {unit}")
+        col.label(text=f"Stretch: {r['stretch'].lower()}")
+        if r["sky"]:
+            col.label(text=f"{r['sky']['east_name']} increases to {r['sky']['east_towards']}")
+        layout.operator("almagest.show_report", icon="TEXT")
+        material = obj.active_material
+        nodes = material.node_tree.nodes if material and material.node_tree else {}
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        if "Strength" in nodes and nodes["Strength"].type == "MATH":
+            layout.prop(nodes["Strength"].inputs[1], "default_value", text="Strength")
+        if "Emission" in nodes and nodes["Emission"].type == "EMISSION":
+            layout.prop(nodes["Emission"].inputs["Color"], "default_value", text="Color")
+        layout.prop(obj.data, "filepath", text="VDB")
+        if not os.path.isfile(bpy.path.abspath(obj.data.filepath)):
+            layout.label(text="The VDB file is missing.", icon="ERROR")
+        elif not obj.data.filepath.startswith("//" + volume.CACHE):
+            layout.operator("almagest.collect_vdb", icon="FILE_FOLDER")
+
+
+_classes = (ALMAGEST_PT_gaia, ALMAGEST_PT_query, ALMAGEST_PT_stars, ALMAGEST_PT_cubes, ALMAGEST_PT_cube)
 
 
 def register():

@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-from . import ops_gaia, panels
+from . import ops_cube, ops_gaia, ops_report, panels
+
+_modules = (ops_report, ops_gaia, ops_cube, panels)
 
 
 def register():
-    ops_gaia.register()
-    panels.register()
+    for module in _modules:
+        module.register()
 
 
 def unregister():
-    panels.unregister()
-    ops_gaia.unregister()
+    for module in reversed(_modules):
+        module.unregister()

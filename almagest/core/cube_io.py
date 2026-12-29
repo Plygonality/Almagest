@@ -34,6 +34,7 @@ class HduInfo:
     compressed: bool = False
     keep: tuple = ()            # the FITS axes (0-based) that become X, Y, Z
     problem: str = ""           # why it cannot be imported, or ""
+    header: object = None       # of a usable cube
 
     @property
     def usable(self):
@@ -107,7 +108,7 @@ def _describe(index, hdu):
     shape = tuple(int(header[f"NAXIS{i + 1}"]) for i in range(header["NAXIS"]))
     keep, problem = choose_axes(shape)
     return HduInfo(index, name, shape, int(header["BITPIX"]), str(header.get("BUNIT", "")).strip(),
-                   isinstance(hdu, fits.CompImageHDU), keep, problem)
+                   isinstance(hdu, fits.CompImageHDU), keep, problem, None if problem else header.copy())
 
 
 def inspect(path):

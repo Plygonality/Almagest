@@ -11,6 +11,7 @@ from astropy.visualization import AsinhStretch, LogStretch
 
 from almagest.core import AlmagestError, Cancelled, cube_io, cube_process as cp
 from almagest.core.cube_process import Options
+from raw_fits import raw_fits
 
 SKY = {"CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN", "CUNIT1": "deg", "CUNIT2": "deg", "CRVAL1": 83.8, "CRVAL2": -5.4,
        "CRPIX1": 4.0, "CRPIX2": 3.0, "CDELT1": -1 / 3600, "CDELT2": 1 / 3600, "RADESYS": "ICRS"}
@@ -21,24 +22,6 @@ def write(path, data, cards=None, **kwargs):
     hdu = fits.PrimaryHDU(np.asarray(data), **kwargs)
     hdu.header.update(cards or {})
     hdu.writeto(path, output_verify="silentfix", overwrite=True)
-    return path
-
-
-def raw_fits(path, shape, bright, value=9.0, cards=()):
-    """Build a float32 file byte by byte, so no library decides the axis order.
-
-    shape and bright are (NAXIS1, NAXIS2, ...) and a 1-based FITS pixel.
-    """
-    head = [("SIMPLE", "T"), ("BITPIX", "-32"), ("NAXIS", str(len(shape)))]
-    head += [(f"NAXIS{i + 1}", str(n)) for i, n in enumerate(shape)] + list(cards)
-    text = "".join(f"{k:<8}= {v:>20}".ljust(80) for k, v in head) + "END".ljust(80)
-    offset, stride = 0, 1
-    for n, p in zip(shape, bright):
-        offset, stride = offset + (p - 1) * stride, stride * n
-    data = np.zeros(stride, ">f4")
-    data[offset] = value
-    body = data.tobytes()
-    path.write_bytes(text.ljust(-(-len(text) // 2880) * 2880).encode() + body.ljust(-(-len(body) // 2880) * 2880, b"\0"))
     return path
 
 

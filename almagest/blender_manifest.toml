@@ -3,7 +3,7 @@ schema_version = "1.0.0"
 id = "almagest"
 version = "0.1.0"
 name = "Almagest"
-tagline = "Import Gaia stars with real positions, colour and brightness"
+tagline = "Import Gaia stars and FITS data cubes with traceable values"
 maintainer = "Emil van Dam"
 type = "add-on"
 website = "https://github.com/Plygonality/almagest"
@@ -24,7 +24,7 @@ wheels = [
 ]
 
 [permissions]
-files = "Read catalogues and save import reports"
+files = "Read catalogues and cubes, save VDB files and reports"
 clipboard = "Copy Gaia archive queries"
 
 [build]

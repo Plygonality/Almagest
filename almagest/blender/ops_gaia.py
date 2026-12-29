@@ -1,17 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Gaia import, report and query operators."""
+"""Gaia import and query operators."""
 
-import json
 import os
-import traceback
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
-from bpy_extras.io_utils import ExportHelper, ImportHelper
+from bpy_extras.io_utils import ImportHelper
 
-from ..core import AlmagestError, Cancelled, adql, catalog_io, columns, pipeline, report
-from . import nodes_stars, pointcloud
-from .jobs import Job
+from ..core import AlmagestError, adql, catalog_io, columns, pipeline
+from . import pointcloud
+from .jobs import JobOperator
 
 _names = []         # columns of the file shown in the dialog, for the search boxes
 
@@ -40,7 +38,7 @@ class ALMAGEST_OT_open_gaia(bpy.types.Operator, ImportHelper):
         return {"FINISHED"}
 
 
-class ALMAGEST_OT_import_gaia(bpy.types.Operator):
+class ALMAGEST_OT_import_gaia(JobOperator, bpy.types.Operator):
     bl_idname = "almagest.import_gaia"
     bl_label = "Import Gaia Catalogue"
     bl_description = "Import a Gaia catalogue as a point cloud with real 3D positions"
@@ -71,9 +69,6 @@ class ALMAGEST_OT_import_gaia(bpy.types.Operator):
     __annotations__.update({"col_" + role: StringProperty(name=label, search=_search, options={"SKIP_SAVE"})
                             for role, (label, _unit) in columns.ROLES.items()})
 
-    _interactive = False
-    _job = _timer = None
-
     # ------------------------------------------------------------- dialog
     def invoke(self, context, event):
         try:
@@ -86,7 +81,7 @@ class ALMAGEST_OT_import_gaia(bpy.types.Operator):
         self.release = "AUTO"
         _remap(self, context)
         self.use_columns = True
-        self._interactive = True
+        self.interactive = True
         return context.window_manager.invoke_props_dialog(self, width=480, confirm_text="Import")
 
     def draw(self, context):
@@ -137,61 +132,9 @@ class ALMAGEST_OT_import_gaia(bpy.types.Operator):
         def work(progress, cancelled):
             return pipeline.import_catalogue(path, options, progress, cancelled)
 
-        if not self._interactive:       # scripts and Adjust Last Operation wait for the result
-            try:
-                stars = work(lambda f, t: None, lambda: False)
-            except (AlmagestError, OSError, ValueError, MemoryError) as e:
-                self.report({"ERROR"}, str(e) or type(e).__name__)
-                return {"CANCELLED"}
-            return self._build(context, stars)
-        self._interactive = False
-        self._job = Job(work)
-        wm = context.window_manager
-        wm.progress_begin(0, 100)
-        self._timer = wm.event_timer_add(0.1, window=context.window)
-        wm.modal_handler_add(self)
-        return {"RUNNING_MODAL"}
+        return self.run_job(context, work)
 
-    def modal(self, context, event):
-        job = self._job
-        if event.type == "ESC" and event.value == "PRESS" and job.running:
-            job.cancel()
-            context.workspace.status_text_set("Almagest: cancelling")
-            return {"RUNNING_MODAL"}
-        if event.type != "TIMER":
-            return {"PASS_THROUGH"}
-        if job.running:
-            context.window_manager.progress_update(int(job.fraction * 100))
-            if not job.cancelled:
-                context.workspace.status_text_set(f"Almagest: {job.text} {job.fraction:.0%}   Esc: Cancel")
-            return {"RUNNING_MODAL"}
-        self._finish(context)
-        if job.cancelled:
-            self.report({"INFO"}, "Import cancelled. Nothing was added.")
-            return {"CANCELLED"}
-        if job.error:
-            if not isinstance(job.error, (AlmagestError, OSError)):
-                traceback.print_exception(job.error)
-            self.report({"ERROR"}, str(job.error) or type(job.error).__name__)
-            return {"CANCELLED"}
-        result = self._build(context, job.result)
-        if result == {"FINISHED"}:
-            bpy.ops.almagest.show_report("INVOKE_DEFAULT")
-        return result
-
-    def cancel(self, context):
-        if self._job:
-            self._job.cancel()
-            self._finish(context)
-
-    def _finish(self, context):
-        if self._timer:
-            context.window_manager.event_timer_remove(self._timer)
-            self._timer = None
-            context.window_manager.progress_end()
-            context.workspace.status_text_set(None)
-
-    def _build(self, context, stars):
+    def build(self, context, stars):
         name = os.path.basename(self.filepath)
         for ending in (".gz", ".csv", ".ecsv", ".vot", ".xml", ".votable", ".fits", ".fit"):
             name = name[:-len(ending)] if name.lower().endswith(ending) else name
@@ -203,79 +146,6 @@ class ALMAGEST_OT_import_gaia(bpy.types.Operator):
         rows = stars.report["rows"]
         self.report({"WARNING"} if stars.report["warnings"] else {"INFO"},
                     f"Imported {rows['imported']:,} of {rows['read']:,} rows; {rows['excluded']:,} excluded")
-        return {"FINISHED"}
-
-
-def _active_report(context):
-    obj = context.object
-    return obj.get("alm_report") if obj and obj.get("alm_type") == "gaia" else None
-
-
-class ALMAGEST_OT_show_report(bpy.types.Operator):
-    bl_idname = "almagest.show_report"
-    bl_label = "Import Report"
-    bl_description = "Show what was imported, excluded and assumed"
-
-    @classmethod
-    def poll(cls, context):
-        return _active_report(context) is not None
-
-    def invoke(self, context, event):
-        self._data = json.loads(_active_report(context))
-        return context.window_manager.invoke_popup(self, width=520)
-
-    def draw(self, context):
-        """The counts. The columns and settings are in the saved text."""
-        r, layout = self._data, self.layout
-
-        def counts(title, items):
-            if not items:
-                return
-            col = layout.column(align=True)
-            col.label(text=title)
-            for label, n in items.items():
-                split = col.split(factor=0.18)
-                number = split.row()
-                number.alignment = "RIGHT"
-                number.label(text=f"{n:,}")
-                split.label(text=label)
-
-        layout.label(text=f"{r['file']}: {r['release']}, {r['frame']}", icon="TEXT")
-        counts("Rows", r["rows"])
-        for key, title, _note in report.SECTIONS:
-            counts(title, r[key])
-        for warning in r["warnings"]:
-            layout.label(text=warning, icon="ERROR")
-        layout.label(text="Luminosity is relative, G band, not bolometric.")
-        self.layout.operator("almagest.save_report", icon="FILE_TICK")
-
-    def execute(self, context):
-        return {"FINISHED"}
-
-
-class ALMAGEST_OT_save_report(bpy.types.Operator, ExportHelper):
-    bl_idname = "almagest.save_report"
-    bl_label = "Save Report"
-    bl_description = "Save the import report as text, or as JSON if the name ends in .json"
-
-    filename_ext = ".txt"
-    check_extension = None
-    filter_glob: StringProperty(default="*.txt;*.json", options={"HIDDEN"})
-
-    @classmethod
-    def poll(cls, context):
-        return _active_report(context) is not None
-
-    def execute(self, context):
-        data = json.loads(_active_report(context))
-        path = bpy.path.abspath(self.filepath)
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(report.to_json(data) if path.lower().endswith(".json") else report.to_text(data))
-        except OSError as e:
-            self.report({"ERROR"}, str(e))
-            return {"CANCELLED"}
-        self.report({"INFO"}, f"Report saved: {path}")
         return {"FINISHED"}
 
 
@@ -307,8 +177,7 @@ def _menu(self, _context):
     self.layout.operator(ALMAGEST_OT_open_gaia.bl_idname, text="Gaia Catalogue (Almagest)")
 
 
-_classes = (ALMAGEST_OT_open_gaia, ALMAGEST_OT_import_gaia, ALMAGEST_OT_show_report, ALMAGEST_OT_save_report,
-            ALMAGEST_OT_copy_adql, ALMAGEST_PG_query)
+_classes = (ALMAGEST_OT_open_gaia, ALMAGEST_OT_import_gaia, ALMAGEST_OT_copy_adql, ALMAGEST_PG_query)
 
 
 def register():

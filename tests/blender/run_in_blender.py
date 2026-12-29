@@ -29,7 +29,7 @@ def reset():
 def blocks():
     """Names of all data that an import can create."""
     return {kind: sorted(b.name for b in getattr(bpy.data, kind))
-            for kind in ("objects", "pointclouds", "node_groups", "materials", "texts", "actions")}
+            for kind in ("objects", "pointclouds", "node_groups", "materials", "texts", "actions", "volumes")}
 
 
 def catalogue(name="syn.csv", n=300):
@@ -133,8 +133,9 @@ def test_disable_and_enable_again():
         assert not hasattr(bpy.types, "ALMAGEST_PT_gaia") and not hasattr(bpy.types.WindowManager, "almagest")
         addon_utils.enable(MODULE)
         assert hasattr(bpy.types, "ALMAGEST_PT_gaia") and hasattr(bpy.types.WindowManager, "almagest")
-    assert len([f for f in bpy.types.TOPBAR_MT_file_import._dyn_ui_initialize()
-                if f.__module__.startswith(MODULE)]) == 1
+    entries = [f.__module__.rpartition(".")[2] for f in bpy.types.TOPBAR_MT_file_import._dyn_ui_initialize()
+               if f.__module__.startswith(MODULE)]
+    assert sorted(entries) == ["ops_cube", "ops_gaia"], entries      # one each, also after enabling again
 
 
 def test_attributes_match_core():
@@ -378,6 +379,252 @@ def test_a_user_group_with_our_name_is_not_touched():
     theirs = bpy.data.node_groups.new("Almagest Stars", "GeometryNodeTree")
     obj = import_gaia(catalogue())
     assert obj.modifiers[0].node_group != theirs and len(theirs.nodes) == 0
+
+
+# ---------------------------------------------------------------- cubes
+
+PPV = [(k, f"'{v}'" if isinstance(v, str) else v) for k, v in {
+    "CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN", "CTYPE3": "VRAD", "CUNIT1": "deg", "CUNIT2": "deg", "CUNIT3": "km/s",
+    "CRPIX1": 1.0, "CRPIX2": 1.0, "CRPIX3": 1.0, "CRVAL1": 80.0, "CRVAL2": 10.0, "CRVAL3": 5.0,
+    "CDELT1": -0.001, "CDELT2": 0.001, "CDELT3": 0.5, "BUNIT": "K"}.items()]
+
+
+def cube_file(name="cube.fits", shape=(7, 6, 4), bright=(3, 5, 2), cards=()):
+    """A synthetic cube, written byte by byte: zero except one voxel of 9."""
+    from raw_fits import raw_fits
+    return raw_fits(TMP / name, shape, bright, cards=cards)
+
+
+def noise_cube(name="noise.fits", n=20):
+    from astropy.io import fits
+    data = np.random.default_rng(3).normal(5, 1, (n, n + 1, n + 2)).astype("f4")
+    data[2, 3, 4] = np.nan
+    fits.PrimaryHDU(data).writeto(TMP / name, overwrite=True)
+    return TMP / name
+
+
+def import_cube(path, **options):
+    options.setdefault("folder", str(TMP / "vdb"))
+    before = set(bpy.data.objects)
+    result = bpy.ops.almagest.import_cube(filepath=str(path), **options)
+    assert result == {"FINISHED"}, result
+    return (set(bpy.data.objects) - before).pop()
+
+
+def cube_fails(path, **options):
+    options.setdefault("folder", str(TMP / "vdb"))
+    try:
+        bpy.ops.almagest.import_cube(filepath=str(path), **options)
+    except RuntimeError as e:
+        return str(e)
+    raise AssertionError("the import did not fail")
+
+
+def loads(obj):
+    """Blender can really read the voxels, not only the file header."""
+    data = obj.data
+    return data.grids.load() and "density" in data.grids and data.grids["density"].load() \
+        and not data.grids.error_message
+
+
+def vdb_files():
+    return sorted(str(p) for p in TMP.rglob("*.vdb*"))
+
+
+def test_bright_voxel_is_at_the_right_world_position():
+    import openvdb
+    # 7 x 6 pixels of equal size, 7 units wide; 4 channels over 8 units.
+    # Middle of the cube: FITS pixel (4, 3.5, 2.5).
+    obj = import_cube(cube_file(cards=PPV), size=7.0, depth=8.0)
+    expected = np.array([-1.0, 1.5, -1.0])
+    obj.location = (10, 20, 30)
+    bpy.context.view_layer.update()
+    grid = openvdb.read(bpy.path.abspath(obj.data.filepath), "density")
+    active = [(v.min, v.value) for v in grid.iterOnValues()]
+    assert active == [((2, 4, 1), 1.0)], active
+    local = np.array(obj.data.grids["density"].matrix_object) @ (2, 4, 1, 1)
+    assert np.allclose(local[:3], expected, atol=1e-5), local
+    assert np.allclose(np.array(obj.matrix_world) @ local, (9, 21.5, 29, 1), atol=1e-5)
+
+
+def _centroid(engine_size=80):
+    """Light-weighted mean pixel (x to the right, y up) of a render, in Blender units."""
+    flux(engine_size)
+    image = bpy.data.images.load(bpy.context.scene.render.filepath, check_existing=False)
+    pixels = np.empty(len(image.pixels), np.float32)
+    image.pixels.foreach_get(pixels)
+    bpy.data.images.remove(image)
+    light = pixels.reshape(engine_size, engine_size, 4)[:, :, 0]
+    y, x = np.mgrid[:engine_size, :engine_size] + 0.5
+    scale = bpy.context.scene.camera.data.ortho_scale / engine_size
+    return tuple(float((light * v).sum() / light.sum() - engine_size / 2) * scale for v in (x, y))
+
+
+def test_bright_voxel_renders_at_the_right_place():
+    import_cube(cube_file(cards=PPV), size=7.0, depth=8.0)
+    cam = add_camera(20.0)
+    cam.data.type, cam.data.ortho_scale = "ORTHO", 10.0
+    front = _centroid()                                 # from +Z: x, y
+    cam.location, cam.rotation_euler = (20, 0, 0), (np.pi / 2, 0, np.pi / 2)
+    side = _centroid()                                  # from +X: y, z
+    print(f"    from +Z {front}, from +X {side}")
+    assert np.allclose(front, (-1.0, 1.5), atol=0.05) and np.allclose(side, (1.5, -1.0), atol=0.05)
+
+
+def test_volume_values_and_metadata_match_core():
+    import openvdb
+    path = noise_cube()
+    obj = import_cube(path, stretch="ASINH", low_percentile=5, high_percentile=95)
+    cp = mod("core.cube_process")
+    cube = cp.import_cube(str(path), cp.Options(stretch="ASINH", low_percentile=5, high_percentile=95))
+    grid = openvdb.read(bpy.path.abspath(obj.data.filepath), "density")
+    values = np.zeros(cube.values.shape, "f4")
+    grid.copyToArray(values)
+    assert np.array_equal(values, cube.values) and values[4, 3, 2] == 0
+    r = json.loads(obj["alm_report"])
+    assert r == json.loads(json.dumps(cube.report)) == json.loads(grid["alm_report"])
+    assert (obj["alm_low"], obj["alm_high"], obj["alm_stretch"]) == (*r["limits"], "ASINH")
+    assert np.isclose(grid["alm_low"], r["limits"][0]) and grid["alm_stretch"] == "ASINH"
+    assert obj.type == "VOLUME" and loads(obj) and r["invalid"]["NaN"] == 1
+    out = TMP / "cube_report.txt"
+    assert bpy.ops.almagest.save_report(filepath=str(out)) == {"FINISHED"}
+    assert out.read_text() == bpy.data.texts[f"Almagest Report {obj.name}"].as_string()
+
+
+def test_emission_is_the_sum_along_the_view():
+    # A constant cube is stored as 1. Seen through a depth of 3 with strength 0.5 it emits 1.5.
+    from astropy.io import fits
+    fits.PrimaryHDU(np.ones((30, 20, 20), "f4")).writeto(TMP / "ones.fits", overwrite=True)
+    obj = import_cube(TMP / "ones.fits", size=3.0)
+    obj.active_material.node_tree.nodes["Strength"].inputs[1].default_value = 0.5
+    cam = add_camera(20.0)
+    cam.data.type, cam.data.ortho_scale = "ORTHO", 1.0   # only the middle of the 2 x 2 face
+    value = flux(32)[0] / 32**2
+    print(f"    line of sight: {value:.4f}, expected 1.5")
+    assert np.isclose(value, 1.5, rtol=0.05), value
+
+
+def test_spectral_cube_is_labelled_and_needs_a_depth():
+    path = cube_file(cards=PPV)
+    before = blocks(), vdb_files()
+    assert "Set its depth" in cube_fails(path)
+    assert (blocks(), vdb_files()) == before
+    obj = import_cube(path, depth=1.0)
+    assert obj["alm_label"] == "position-position-velocity" and "PPV" in obj.name
+
+
+def test_existing_vdb_files_are_never_overwritten():
+    first = import_cube(noise_cube())
+    path = Path(bpy.path.abspath(first.data.filepath))
+    content = path.read_bytes()
+    second = import_cube(noise_cube())
+    assert second.data.filepath != first.data.filepath and path.read_bytes() == content
+
+
+def test_gzip_and_non_ascii_names():
+    import gzip
+    folder = TMP / "h\u00e9 \u661f"
+    folder.mkdir(exist_ok=True)
+    path = folder / "n\u00e9bula \u661f.fits.gz"
+    path.write_bytes(gzip.compress(noise_cube().read_bytes()))
+    obj = import_cube(path, folder=str(folder / "cache"))
+    assert loads(obj) and Path(obj.data.filepath).parent == folder / "cache"
+    assert not list(Path(tempfile.gettempdir()).glob("almagest_*.fits"))
+
+
+def test_cube_in_saved_file_survives_save_and_reopen():
+    project = TMP / "project"
+    project.mkdir()
+    file = str(project / "scene.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=file)
+    obj = import_cube(noise_cube(), folder="", size=5.0)
+    assert obj.data.filepath.replace("\\", "/") == "//almagest_cache/noise_hdu0.vdb", obj.data.filepath
+    assert (project / "almagest_cache" / "noise_hdu0.vdb").is_file()
+    obj.active_material.node_tree.nodes["Strength"].inputs[1].default_value = 7.0
+    name, matrix = obj.name, np.array(obj.data.grids["density"].matrix_object)
+    bpy.ops.wm.save_mainfile()
+    reset()
+    project = project.rename(TMP / "moved project")     # the whole project can move
+    bpy.ops.wm.open_mainfile(filepath=str(project / "scene.blend"))
+    obj = bpy.data.objects[name]
+    assert loads(obj), obj.data.grids.error_message
+    assert np.allclose(np.array(obj.data.grids["density"].matrix_object), matrix)
+    assert obj.active_material.node_tree.nodes["Strength"].inputs[1].default_value == 7.0
+    assert json.loads(obj["alm_report"])["shape"] == [22, 21, 20]
+
+
+def test_unsaved_file_uses_the_preference_folder_and_can_be_collected():
+    volume = mod("blender.volume")
+    assert not bpy.data.is_saved
+    assert volume.default_folder() == os.path.join(os.path.expanduser("~"), "almagest_cache")
+    # --addons loads the extension without the preferences entry that a user has.
+    addon = bpy.context.preferences.addons.new()
+    addon.module = MODULE
+    addon.preferences.cache_folder = str(TMP / "chosen")
+    try:
+        obj = import_cube(noise_cube(), folder="")
+    finally:
+        bpy.context.preferences.addons.remove(addon)
+    original = Path(bpy.path.abspath(obj.data.filepath))
+    assert original.parent == TMP / "chosen"
+    assert not bpy.ops.almagest.collect_vdb.poll()      # nowhere to copy to yet
+    (TMP / "later").mkdir()
+    bpy.ops.wm.save_as_mainfile(filepath=str(TMP / "later" / "scene.blend"))
+    assert Path(bpy.path.abspath(obj.data.filepath)).resolve() == original.resolve()
+    assert bpy.ops.almagest.collect_vdb() == {"FINISHED"}
+    copy = TMP / "later" / "almagest_cache" / original.name
+    assert copy.read_bytes() == original.read_bytes()
+    assert obj.data.filepath.replace("\\", "/") == "//almagest_cache/" + original.name
+    assert loads(obj)
+
+
+def test_undo_removes_the_cube_in_one_step():
+    bpy.context.preferences.edit.use_global_undo = True
+    bpy.ops.ed.undo_push(message="before")
+    before = blocks()
+    assert bpy.ops.almagest.import_cube("EXEC_DEFAULT", True, filepath=str(noise_cube()),
+                                        folder=str(TMP / "vdb")) == {"FINISHED"}
+    assert blocks() != before
+    bpy.ops.ed.undo()
+    assert blocks() == before, blocks()
+
+
+def test_failed_cube_imports_leave_nothing():
+    from astropy.io import fits
+    before = blocks(), vdb_files()
+    fits.PrimaryHDU(np.zeros((5, 5), "f4")).writeto(TMP / "flat.fits", overwrite=True)
+    fits.PrimaryHDU(np.full((5, 5, 5), np.nan, "f4")).writeto(TMP / "nan.fits", overwrite=True)
+    folder = TMP / "never made"
+    assert "2D" in cube_fails(TMP / "flat.fits", folder=str(folder))
+    assert "no valid voxels" in cube_fails(TMP / "nan.fits", folder=str(folder))
+    assert "not found" in cube_fails(TMP / "missing.fits", folder=str(folder))
+    (TMP / "a file").write_text("")
+    assert "Cannot write" in cube_fails(noise_cube(), folder=str(TMP / "a file"))
+    volume = mod("blender.volume")
+    original = volume.make_material
+
+    def broken(*args):
+        original(*args)
+        raise RuntimeError("injected failure")
+
+    volume.make_material = broken
+    try:
+        assert "injected failure" in cube_fails(noise_cube(), folder=str(folder))
+    finally:
+        volume.make_material = original
+    assert not folder.exists() and (blocks(), vdb_files()) == before, (blocks(), vdb_files())
+
+
+def test_cancelled_vdb_writing_leaves_no_file():
+    cp, vdb, core = mod("core.cube_process"), mod("blender.vdb"), mod("core")
+    cube = cp.import_cube(str(noise_cube()))
+    for allowed in (0, 1):                              # cancel before, then after writing
+        calls = []
+        try:
+            vdb.write(cube, str(TMP / "cancelled"), "x", lambda: calls.append(1) or len(calls) > allowed)
+            raise AssertionError("not cancelled")
+        except core.Cancelled:
+            assert not (TMP / "cancelled").exists()
 
 
 def test_job_thread_result_error_and_cancel():
