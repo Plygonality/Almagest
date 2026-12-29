@@ -307,7 +307,7 @@ def import_points(paths, options, as_splats, budget=splats.DEFAULT_BUDGET, progr
                           "unit": table.units.get(column, ""), "rest": ""})
     report = {
         "report_version": cube_process.REPORT_VERSION, "kind": "points", "title": "ALMAGEST POINTS IMPORT REPORT",
-        "file": os.path.basename(paths[0]), "label": "3D point table", "unit": table.units.get(chosen[0], ""),
+        "file": os.path.basename(paths[table.where[options.x][0]]), "label": "3D point table", "unit": table.units.get(chosen[0], ""),
         "facts": facts, "counts": sections, "shape": shape, "stretch": options.stretch,
         "percentiles": [0, options.high_percentile], "limits": [0.0, highs[0]], "source_range": [0.0, highs[0]],
         "strength": strength, "sky": None, "spectral": None, "notes": notes, "warnings": problems}

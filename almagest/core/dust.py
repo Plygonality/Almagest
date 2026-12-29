@@ -261,7 +261,8 @@ def _report(dust, options, p, middle, source_range, limits, counts, total, missi
         raise AlmagestError("Internal error: the voxels do not add up.")
     facts = [
         ("File", os.path.basename(dust.path)), ("Region", options.name), ("Type", LABEL),
-        ("Centre", f"l {options.l:g}, b {options.b:g} deg (Galactic); RA {sky.ra.deg:.4f}, Dec {sky.dec.deg:.4f} deg (ICRS)"),
+        ("Centre (Galactic)", f"l {options.l:g}, b {options.b:g} deg"),
+        ("Centre (ICRS)", f"RA {sky.ra.deg:.4f}, Dec {sky.dec.deg:.4f} deg"),
         ("Distance", f"{options.distance:g} pc, {options.distance * LIGHT_YEARS:,.0f} light-years"),
         ("Box", f"{options.size:g} pc, {options.size * LIGHT_YEARS:,.0f} light-years along each edge"),
         ("Axes", "ICRS" if options.frame == "ICRS" else "Galactic"),

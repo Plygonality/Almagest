@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "almagest"
-version = "1.1.0-beta.1"
+version = "1.1.0"
 name = "Almagest"
 tagline = "Import Gaia stars and FITS data cubes with traceable values"
 maintainer = "Emil van Dam"

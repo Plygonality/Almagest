@@ -162,7 +162,12 @@ class ALMAGEST_OT_import_points(OutputSettings, JobOperator, bpy.types.Operator)
             high_percentile=self.high_percentile, point_size=self.point_size,
             voxel_budget=max(27, int(self.voxel_budget * 1e6)))
         return start(self, context, lambda progress, cancelled: points.import_points(
-            paths, options, as_splats, budget, progress, cancelled), _stem(paths[0]) if paths else "Points")
+            paths, options, as_splats, budget, progress, cancelled), self._name(paths))
+
+    def _name(self, paths):
+        """After the file with the positions. Several files show their columns as 'file: column'."""
+        home = [p for p in paths if self.x.startswith(os.path.basename(p).split(".")[0] + ": ")]
+        return _stem((home or paths or ["Points"])[0])
 
 
 def _menu(self, _context):

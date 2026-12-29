@@ -990,6 +990,15 @@ def test_points_as_splats_and_as_a_volume():
         assert np.allclose(ratios, 1, atol=0.05)
 
 
+def test_points_are_named_after_the_file_with_the_positions():
+    path, points = points_file("where.csv")
+    np.savetxt(TMP / "extra.csv", points[:, :1] + 5, "%.6f", ",", header="q", comments="")
+    obj = import_points(files=str(TMP / "extra.csv") + "\n" + path, x="where: x", y="where: y", z="where: z",
+                        value_1="where: a", value_2="extra: q")
+    assert obj.name == "where" and json.loads(obj["alm_report"])["file"] == "where.csv"
+    assert import_points().name == "points"             # one file: plain column names
+
+
 def test_points_with_one_value_use_the_ordinary_colours():
     for output in ("VOLUME", "SPLATS") if splat_support() else ("VOLUME",):
         obj = import_points(value_2="", output=output)
