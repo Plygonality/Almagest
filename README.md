@@ -19,7 +19,7 @@ Almagest is an independent project. It is not made, endorsed or supported by ESA
 
 ## Requirements
 
-Blender 5.2 LTS or 5.3, on Windows x64, Linux x64 or a Mac with Apple Silicon (M1 or newer). Gaussian splats need 5.3; Blender 5.2 can only export them. The automatic tests run on Linux and on a Mac, in Blender 5.2.6 and 5.3.1. On Windows, version 1.1 was installed and used by hand with Blender 5.3.1. On a Mac, nobody has used it by hand yet.
+Blender 5.2 LTS or 5.3, on Windows x64, Linux x64 or a Mac with Apple Silicon (M1 or newer). Gaussian splats need 5.3; Blender 5.2 can only export them. The automatic tests pass on Linux in Blender 5.2.6 and 5.3.1, and on a Mac in 5.3.1. On Windows, version 1.1 was installed and used by hand with Blender 5.3.1. On a Mac, nobody has used it by hand yet.
 
 ## Install
 
