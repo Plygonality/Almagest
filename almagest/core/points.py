@@ -108,14 +108,16 @@ def _load(table, wanted, progress, cancelled):
     """``{shown name: float64 array}``; the files must agree on the points."""
     from astropy.io import fits
     out, rows = {}, None
-    for i, (path, info) in enumerate(zip(table.paths, table.infos)):
+    home = table.where[wanted[0]][0]    # the file with the positions goes first, to compare the others with it
+    for i in sorted(range(len(table.paths)), key=lambda i: i != home):
+        path, info = table.paths[i], table.infos[i]
         mine = {shown: table.where[shown][1] for shown in wanted if table.where[shown][0] == i}
-        same = {}                       # position columns of the first file that this file has as well
-        if i and mine:
+        same = {}                       # position columns of the home file that this file has as well
+        if i != home and mine:
             for shown in wanted[:3]:
                 j, key = table.where[shown]
                 twin = next((s for s, w in table.where.items() if w == (i, key)), None)
-                if j == 0 and twin:
+                if j == home and twin:
                     same[twin] = shown
                     mine[twin] = key
         if not mine:

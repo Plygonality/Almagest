@@ -75,6 +75,9 @@ def test_several_files_without_column_names(tmp_path):
     image(tmp_path / "sii.fits", P[::-1, 1], P[::-1, 2], P[::-1, 0], r2)
     with pytest.raises(AlmagestError, match="do not describe the same points"):
         points.import_points(files, o, True)
+    for order in (files[::-1], [files[1], files[0], files[2]]):         # a file browser can use any order
+        with pytest.raises(AlmagestError, match="do not describe the same points"):
+            points.import_points(order, o, True)
     image(tmp_path / "sii.fits", P[:9, 1], P[:9, 2], P[:9, 0], r2[:9])
     with pytest.raises(AlmagestError, match="400 and 9 rows"):
         points.import_points(files, o, True)
