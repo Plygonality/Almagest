@@ -33,8 +33,20 @@ def to_json(report):
     return json.dumps(report, indent=2, ensure_ascii=False)
 
 
+# Counted sections: (key, title, note)
+SECTIONS = (
+    ("excluded", "Excluded, by reason", "one reason per row"),
+    ("distance_method", "Distance", ""),
+    ("fallback_reason", "Catalogue distance used because", ""),
+    ("temperature_source", "Temperature", ""),
+    ("flags", "Assumptions and data notes, imported stars", "a star can have several"),
+)
+
+
 def to_text(report):
-    r = report
+    r = dict(report)
+    if isinstance(r.get("ref_epoch"), dict):
+        r["ref_epoch"] = ", ".join(f"{epoch} ({n:,} stars)" for epoch, n in r["ref_epoch"].items())
     lines = ["ALMAGEST IMPORT REPORT", "=" * 22, ""]
     for label, key in (("File", "file"), ("Format", "format"), ("Release", "release"),
                        ("Release detected from", "release_reason"), ("Frame", "frame"),
@@ -53,11 +65,8 @@ def to_text(report):
 
     lines += ["", "Rows", f"  {r['rows']['read']:>12,}  read", f"  {r['rows']['imported']:>12,}  imported",
               f"  {r['rows']['excluded']:>12,}  excluded"]
-    section("Excluded, by reason", r["excluded"], "one reason per row")
-    section("Distance", r["distance_method"])
-    section("Catalogue distance used because", r["fallback_reason"])
-    section("Temperature", r["temperature_source"])
-    section("Assumptions and data notes, imported stars", r["flags"], "a star can have several")
+    for key, title, note in SECTIONS:
+        section(title, r[key], note)
     if r["warnings"]:
         lines += ["", "Warnings"] + [f"  - {w}" for w in r["warnings"]]
     lines += ["", "Luminosity is relative, G band, not bolometric.", ""]

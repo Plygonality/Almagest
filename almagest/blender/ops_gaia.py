@@ -66,6 +66,7 @@ class ALMAGEST_OT_import_gaia(bpy.types.Operator):
                                     precision=4, description="Blender units per parsec")
     detected: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     detected_why: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    show_columns: BoolProperty(name="Columns", default=True, options={"HIDDEN"})
     use_columns: BoolProperty(options={"HIDDEN", "SKIP_SAVE"})
     __annotations__.update({"col_" + role: StringProperty(name=label, search=_search, options={"SKIP_SAVE"})
                             for role, (label, _unit) in columns.ROLES.items()})
@@ -105,10 +106,14 @@ class ALMAGEST_OT_import_gaia(bpy.types.Operator):
         col = layout.column(align=True)
         col.prop(self, "frame")
         col.prop(self, "units_per_parsec")
-        head, body = layout.panel("almagest_columns", default_closed=False)
-        head.label(text="Columns")
-        if body:
-            col = body.column(align=True)
+        # Not layout.panel(): Blender 5.2.6 crashes on it in a dialog opened
+        # without an active region, as can happen after the file browser.
+        row = layout.row()
+        row.use_property_split = False
+        row.alignment = "LEFT"
+        row.prop(self, "show_columns", icon="DOWNARROW_HLT" if self.show_columns else "RIGHTARROW", emboss=False)
+        if self.show_columns:
+            col = layout.column(align=True)
             for role in columns.ROLES:
                 needed = role in ("ra", "dec") or (role == "parallax" and not self.col_distance)
                 row = col.row()
@@ -216,14 +221,32 @@ class ALMAGEST_OT_show_report(bpy.types.Operator):
         return _active_report(context) is not None
 
     def invoke(self, context, event):
-        self._lines = report.to_text(json.loads(_active_report(context))).splitlines()[3:]
-        return context.window_manager.invoke_popup(self, width=560)
+        self._data = json.loads(_active_report(context))
+        return context.window_manager.invoke_popup(self, width=520)
 
     def draw(self, context):
-        col = self.layout.column(align=True)
-        col.scale_y = 0.75
-        for line in self._lines:
-            col.label(text=line)
+        """The counts. The columns and settings are in the saved text."""
+        r, layout = self._data, self.layout
+
+        def counts(title, items):
+            if not items:
+                return
+            col = layout.column(align=True)
+            col.label(text=title)
+            for label, n in items.items():
+                split = col.split(factor=0.18)
+                number = split.row()
+                number.alignment = "RIGHT"
+                number.label(text=f"{n:,}")
+                split.label(text=label)
+
+        layout.label(text=f"{r['file']}: {r['release']}, {r['frame']}", icon="TEXT")
+        counts("Rows", r["rows"])
+        for key, title, _note in report.SECTIONS:
+            counts(title, r[key])
+        for warning in r["warnings"]:
+            layout.label(text=warning, icon="ERROR")
+        layout.label(text="Luminosity is relative, G band, not bolometric.")
         self.layout.operator("almagest.save_report", icon="FILE_TICK")
 
     def execute(self, context):

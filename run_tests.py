@@ -1,7 +1,9 @@
 """Run every test: core, build and validate, then headless Blender with the built zip.
 
-    python run_tests.py PATH_TO_BLENDER
+    python run_tests.py PATH_TO_BLENDER [--ui]
 
+--ui also opens a Blender window and drives the real interface; leave the mouse
+and keyboard alone for about 20 seconds.
 Use Python 3.13 with tests/requirements.txt installed. Blender runs with a
 temporary profile, so your own preferences and extensions are not touched.
 """
@@ -15,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-def main(blender):
+def main(blender, ui=False):
     sys.path.insert(0, str(ROOT / "tools"))
     from build import build
     step = lambda *command, **kw: subprocess.run([str(c) for c in command], cwd=ROOT, check=True, **kw)
@@ -33,13 +35,17 @@ def main(blender):
         # --factory-startup ignores the saved "enabled" state, so enable it here.
         step(blender, "--background", "--factory-startup", "--python-exit-code", "1", "--addons",
              "bl_ext.user_default.almagest", "--python", ROOT / "tests" / "blender" / "run_in_blender.py", env=env)
+        if ui:
+            step(blender, "--factory-startup", "--enable-event-simulate", "--addons",
+                 "bl_ext.user_default.almagest", "--python", ROOT / "tests" / "blender" / "ui_smoke.py", env=env)
     print("All tests passed.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    arguments = [a for a in sys.argv[1:] if a != "--ui"]
+    if len(arguments) != 1:
         raise SystemExit(__doc__)
     try:
-        main(sys.argv[1])
+        main(arguments[0], "--ui" in sys.argv)
     except subprocess.CalledProcessError as e:
         raise SystemExit(f"FAILED: {' '.join(e.cmd)}")

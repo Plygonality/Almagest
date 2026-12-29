@@ -156,7 +156,7 @@ def test_report_reconciles_and_is_readable(tmp_path):
     assert r["rows"]["read"] == r["rows"]["imported"] + sum(r["excluded"].values()) == 3
     text = report.to_text(r)
     assert "t.csv" in text and pipeline.MISSING_PARALLAX in text and "not bolometric" in text
-    assert "J2017.5" in report.to_json(r)
+    assert "J2017.5 (2 stars)" in text and "J2017.5" in report.to_json(r)
     r["rows"]["imported"] += 1
     with pytest.raises(AlmagestError, match="reconcile"):
         report.reconcile(r)
