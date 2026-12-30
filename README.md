@@ -17,6 +17,12 @@ Almagest is an independent project. It is not made, endorsed or supported by ESA
 - **Every import has a report** of what was read, left out and assumed. The totals must add up, or the import fails.
 - **No network access, no telemetry.**
 
+## Video: how to use Almagest
+
+[![Play the video: Blender with the Crab Nebula and the Almagest panel, where you set the colour of each element](docs/images/almagest-1.1-video.jpg)](https://plygonality.github.io/art/tools/almagest-how-to.mp4)
+
+Click the image to play it: 89 seconds, no sound. It shows how to install Almagest and import the Crab Nebula, the dust in Orion and the Pleiades. Waiting times are cut and the mouse pointer is drawn in. It is also on the [Almagest page](https://plygonality.github.io/tools/almagest.html). Data: Martin et al. (2021); Edenhofer et al. (2024), CC BY 4.0; ESA/Gaia/DPAC, CC BY-NC 3.0 IGO.
+
 ## Requirements
 
 Blender 5.2 LTS or 5.3, on Windows x64, Linux x64 or a Mac with Apple Silicon (M1 or newer). Gaussian splats need 5.3; Blender 5.2 can only export them. The automatic tests pass on Linux in Blender 5.2.6 and 5.3.1, and on a Mac in 5.3.1. On Windows, version 1.1 was installed and used by hand with Blender 5.3.1. On a Mac, nobody has used it by hand yet.
